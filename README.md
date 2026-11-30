@@ -9,7 +9,7 @@
   <img src="docs/wordmark-light.png" height="48" alt="Nook" />
 </picture>
 
-**A notch and a dock for Windows: physics-animated, reactive, and built to replace your taskbar.**
+**A notch and a dock for Windows. Focus, Spotlight, clipboard, notes and more, one scroll away.**
 
 <br />
 
@@ -22,13 +22,13 @@
 
 <br />
 
-<img src="docs/screenshots/desktop.webp" width="820" alt="Nook's notch and dock on a Windows desktop" />
+<img src="docs/screenshots/hero.jpg" width="820" alt="Nook's notch showing a focus session on the Ember Dusk wallpaper" />
 
 </div>
 
 <br />
 
-Nook is a dynamic island and dock for Windows. It is maintained independently by Yashinrush, with its own features, synced lyrics, to-do list, fixes, and direction.
+Nook is a dynamic island and dock for Windows. It is maintained independently by Yashinrush, with its own features, look and direction: focus sessions, Spotlight with AI, clipboard history, quick notes, a system monitor, synced lyrics and a to-do list, all wrapped in the warm **Ember** theme.
 
 ## Features
 
@@ -36,14 +36,36 @@ Nook is a dynamic island and dock for Windows. It is maintained independently by
 - **A dock that replaces your taskbar.** It mirrors your real taskbar (same pinned apps, same order, real icons and names) and hides the native one.
 - **Native where it counts.** The system tray opens the actual Windows flyout, and Quit ends an app the way Task Manager's End task does.
 - **Yours to shape.** Themes, three visibility modes, per-monitor placement, and every option in a plain `settings.json` you can edit live.
+- **Built for getting things done.** Focus sessions, clipboard history, quick notes, and a live system monitor, all one scroll away.
 - **Light on the system.** Audio capture, cursor tracking, and thumbnail work pause themselves when nothing needs them.
 
 ## The Notch
 
-A notch at the top of your screen that adapts to what you're doing. Scroll or swipe to change modes, or pin it in place like a hardware notch.
+A notch at the top of your screen that adapts to what you're doing. Scroll or swipe to move between views, or pin it in place like a hardware notch. From the resting Status view, scrolling goes **Focus → Spotlight → To-Do → Notes → Clipboard → Shelf → System → Calendar → Command Center**, one view per scroll.
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/focus-running.png" alt="Focus session with a progress ring, today's total and a 7-day chart" /><br /><b>Focus</b>: sessions, streaks, quiet banners</td>
+    <td align="center" width="50%"><img src="docs/screenshots/spotlight.png" alt="Spotlight search with apps, clipboard and AI results" /><br /><b>Spotlight</b>: apps, files and AI (<kbd>Alt</kbd>+<kbd>Space</kbd>)</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/clipboard.png" alt="Clipboard history with a pinned item and search" /><br /><b>Clipboard</b>: search, pin, copy again (<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>)</td>
+    <td align="center"><img src="docs/screenshots/notes.png" alt="Quick notes with two tabs" /><br /><b>Notes</b>: a scratchpad that saves as you type</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/system.png" alt="System monitor with CPU, GPU, memory and network graphs" /><br /><b>System</b>: live CPU, GPU, memory and network</td>
+    <td align="center"><img src="docs/screenshots/todo.png" alt="To-do list with today's progress" /><br /><b>To-Do</b>: today's tasks at a glance</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/calendar.png" alt="Calendar month view with timer and stopwatch" /><br /><b>Calendar</b>: month view, timer and stopwatch</td>
+    <td align="center"><img src="docs/screenshots/command-center.png" alt="Command Center with Wi-Fi, Bluetooth, volume and brightness" /><br /><b>Command Center</b>: Wi-Fi, Bluetooth, volume, brightness</td>
+  </tr>
+</table>
+
+While a focus session runs, its ring and countdown stay in the closed notch:
 
 <div align="center">
-<img src="docs/screenshots/island.png" width="420" alt="The Nook notch showing the time and now-playing artwork" />
+<img src="docs/screenshots/focus-closed.png" width="320" alt="Closed notch showing a focus ring and countdown next to the clock" />
 </div>
 
 <br />
@@ -53,7 +75,16 @@ A notch at the top of your screen that adapts to what you're doing. Scroll or sw
 | **Music** | Album art, track info, playback controls, live synced lyrics, and a visualizer that reacts to five frequency bands. |
 | **Command Center** | Wi-Fi, Bluetooth, Do Not Disturb, volume, and brightness without opening Windows Settings. |
 | **Status** | Battery (hidden automatically on desktops without one) and weather, in a layout you choose. |
-| **Calendar** | A month view with a built-in Pomodoro timer. |
+| **Calendar** | A month view with a built-in timer and stopwatch. |
+| **Focus** | Timed focus sessions with a progress ring in the closed notch, optional notification silencing, today's total, a 7-day chart, and a streak. |
+| **Clipboard** | Recent text and images you've copied. Search, pin, and click to copy again. Opens anywhere with **Alt + Shift + V**. |
+| **Notes** | A tabbed scratchpad that saves as you type. |
+| **System** | Live CPU, GPU, memory, and network graphs, plus free space on your system drive. |
+| **Spotlight** | Search apps and files, run quick commands, or ask Gemini (bring your own free API key). Opens with **Alt + Space**. |
+
+Focus, Clipboard, Notes, and System can each be hidden in **Settings › Notch › Nook Panels**, and both shortcuts can be changed or turned off there.
+
+**Privacy:** clipboard history is kept in memory only. Only items you pin are saved to disk, and copies that password managers mark as private are never recorded. You can turn recording off entirely.
 
 Width, height, corner radius, and position each animate on their own spring, so every transition feels physical.
 
@@ -105,6 +136,19 @@ Because the two are independent, the same app can look very different from one m
 
 Extra monitors get their own windows, so **All Monitors** uses somewhat more CPU and memory than a single display. If you're on a low-power machine, keep **Show On** on one monitor.
 
+## Wallpapers
+
+Nook comes with four original Ember wallpapers (2560 × 1440), free to use however you like: **Ember Dusk**, **Dunes**, **Night Owl** and **Molten**. They're in [`website/src/assets`](website/src/assets) as `wallpaper-*.jpg`.
+
+<table>
+  <tr>
+    <td><img src="website/src/assets/wallpaper-ember-dusk.jpg" alt="Ember Dusk wallpaper" /></td>
+    <td><img src="website/src/assets/wallpaper-dunes.jpg" alt="Dunes wallpaper" /></td>
+    <td><img src="website/src/assets/wallpaper-night-owl.jpg" alt="Night Owl wallpaper" /></td>
+    <td><img src="website/src/assets/wallpaper-molten.jpg" alt="Molten wallpaper" /></td>
+  </tr>
+</table>
+
 ## Under the hood
 
 The backend is Rust and talks straight to the Windows shell: global input hooks, WASAPI for real-time system audio, COM for media session control, and WMI for hardware monitoring. The interface is React, animated with springs.
@@ -140,6 +184,12 @@ To produce a release build, run `bun run tauri build`.
 
 Found a bug or have an idea? [Open an issue](https://github.com/yashinrush/Nook-AI/issues) or send a pull request. Say which Windows version and monitor setup you're on if it's a display bug, since that is often what decides it.
 
+Changing the notch or its panels? Read the [UI guidelines](docs/UI_GUIDELINES.md) and run `bun run test:ui` before opening a pull request. If the UI changed visibly, run `bun run screenshots` to refresh the images in this README.
+
 ## License
 
 Nook is open source under the [GPLv3](LICENSE).
+
+## Acknowledgements
+
+Nook began as a fork of [Bloom](https://github.com/SehajveerSingh2005/bloom), also GPLv3, and still builds on much of its groundwork. Thanks to its author and contributors.
