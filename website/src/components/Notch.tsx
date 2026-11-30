@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, memo } from "react";
 import type { CSSProperties } from "react";
 import { motion, AnimatePresence, useAnimation } from "framer-motion";
+import { NotchPanel, DEMO_PANELS, DEMO_PANEL_SIZE, type DemoPanel } from "./NotchPanels";
 import {
 	PlayIcon,
 	PauseIcon,
@@ -468,9 +469,11 @@ export default function Notch({
 	onOpenApp,
 	updateSetting
 }: NotchProps) {
-	const [nookMode, setNookMode] = useState<"music" | "calendar" | "command-center" | "status">(
+	const [nookMode, setNookMode] = useState<"music" | "calendar" | "command-center" | "status" | DemoPanel>(
 		"status"
 	);
+	// Nook's panels (Focus, Spotlight, To-Do, …) stay open when the pointer leaves, as in the app.
+	const demoPanel = (DEMO_PANELS as readonly string[]).includes(nookMode) ? (nookMode as DemoPanel) : null;
 	const [isHovered, setIsHovered] = useState(false);
 	const [isNotchHovered, setIsNotchHovered] = useState(false);
 	const [isEdgeHovered, setIsEdgeHovered] = useState(false);
@@ -602,6 +605,7 @@ export default function Notch({
 			hasMedia &&
 			isPlaying &&
 			nookMode !== "calendar" &&
+			!demoPanel &&
 			(isNewTrackWhilePlaying || justStartedPlaying)
 		) {
 			manualMusicRef.current = false;
@@ -696,7 +700,15 @@ export default function Notch({
 			return;
 		}
 
-		if (!isHovered) return;
+		// Let lists, notes and results scroll before switching panels.
+		for (let el: HTMLElement | null = target; el && el !== e.currentTarget; el = el.parentElement) {
+			if (/(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 2) {
+				const atEnd = e.deltaY > 0 ? el.scrollTop >= el.scrollHeight - el.clientHeight - 1 : el.scrollTop <= 1;
+				if (!atEnd) return;
+			}
+		}
+
+		if (!isHovered && !demoPanel) return;
 
 		const now = Date.now();
 		if (now - lastScrollTime.current < 250) return;
@@ -704,10 +716,10 @@ export default function Notch({
 		const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
 		if (Math.abs(delta) < 5) return;
 
-		const musicBeforeStatus = isPlaying && hasMedia;
-		const modes: ("command-center" | "status" | "music" | "calendar")[] = musicBeforeStatus
-			? ["command-center", "music", "status", "calendar"]
-			: ["command-center", "status", "music", "calendar"];
+		// Same order as the desktop app (src/notchModes.ts in the app).
+		const modes: (typeof nookMode)[] = [
+			"command-center", "music", "status", "focus", "spotlight", "todo", "notes", "clipboard", "system", "calendar"
+		];
 		const availableModes = modes.filter((m) => (m === "music" ? hasMedia : true));
 
 		const currentIndex = availableModes.indexOf(nookMode);
@@ -743,6 +755,7 @@ export default function Notch({
 	};
 
 	const getDynamicWidth = () => {
+		if (demoPanel) return DEMO_PANEL_SIZE[demoPanel].w;
 		if (isCalendarMode) return 480;
 		if (nookMode === "command-center" && isHovered) return 350;
 		if (nookMode === "status" && isHovered) return Math.min(200 + 2 * 50, 380);
@@ -761,6 +774,7 @@ export default function Notch({
 		if (!isExpanded || isHidden) {
 			return isImpacted ? 28.9 : 44.2;
 		}
+		if (demoPanel) return DEMO_PANEL_SIZE[demoPanel].h;
 		if (nookMode === "calendar") return 310;
 		if (nookMode === "command-center") return isHovered ? 230 : 36;
 		if (nookMode === "status") return 36;
@@ -818,9 +832,10 @@ export default function Notch({
 				onWheel={handleWheel}
 				onHoverStart={() => {
 					setIsHovered(true);
-					setNookMode(hasMedia ? "music" : "status");
+					if (!demoPanel) setNookMode(hasMedia ? "music" : "status");
 				}}
 				onHoverEnd={() => {
+					if (demoPanel) return;
 					setIsHovered(false);
 					const targetMode = hasMedia && isPlaying ? "music" : "status";
 					if (nookMode === "music") {
@@ -857,8 +872,8 @@ export default function Notch({
 					opacity: 1,
 					borderTopLeftRadius: isImpacted ? 0 : 18,
 					borderTopRightRadius: isImpacted ? 0 : 18,
-					borderBottomLeftRadius: isCalendarMode ? 28 : 18,
-					borderBottomRightRadius: isCalendarMode ? 28 : 18,
+					borderBottomLeftRadius: isCalendarMode || demoPanel ? 28 : 18,
+					borderBottomRightRadius: isCalendarMode || demoPanel ? 28 : 18,
 					pointerEvents: "auto"
 				}}
 				style={{ originY: 0 }}
@@ -1444,6 +1459,27 @@ export default function Notch({
 												<span className="cc-classic-percentage">{currentBrightness}%</span>
 											</div>
 										</div>
+									</motion.div>
+								)}
+							</AnimatePresence>
+
+							<AnimatePresence>
+								{demoPanel && (
+									<motion.div
+										key={demoPanel}
+										className="np-drawer"
+										onClick={(e) => e.stopPropagation()}
+										initial={{ opacity: 0, y: 6, scale: 0.985, filter: "blur(6px)" }}
+										animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+										exit={{ opacity: 0, scale: 0.985, filter: "blur(4px)", transition: { duration: 0.12 } }}
+										transition={{
+											opacity: { duration: 0.22, delay: 0.05 },
+											filter: { duration: 0.24, delay: 0.05 },
+											y: { type: "spring", stiffness: 380, damping: 30 },
+											scale: { type: "spring", stiffness: 380, damping: 30 }
+										}}
+									>
+										<NotchPanel panel={demoPanel} />
 									</motion.div>
 								)}
 							</AnimatePresence>
