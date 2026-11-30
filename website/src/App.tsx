@@ -14,14 +14,19 @@ import PerformanceApp from "./components/apps/PerformanceApp";
 import FeaturesApp from "./components/apps/FeaturesApp";
 import BrowserApp from "./components/apps/BrowserApp";
 
+import emberDusk from "./assets/wallpaper-ember-dusk.jpg";
+import dunes from "./assets/wallpaper-dunes.jpg";
+import nightOwl from "./assets/wallpaper-night-owl.jpg";
+import molten from "./assets/wallpaper-molten.jpg";
 import wallpaperImg from "./assets/wallpaper.jpg";
 import wallpaper2 from "./assets/wallpaper-2.jpg";
 import wallpaper3 from "./assets/wallpaper-3.jpg";
 import wallpaper4 from "./assets/wallpaper-4.jpg";
 
-const wallpapersList = [wallpaperImg, wallpaper2, wallpaper3, wallpaper4];
+// Nook's own Ember wallpapers come first; Ember Dusk is the default.
+const wallpapersList = [emberDusk, dunes, nightOwl, molten, wallpaperImg, wallpaper2, wallpaper3, wallpaper4];
 
-interface BloomSettings {
+interface NookSettings {
 	wallpaper: number;
 	dockMode: "fixed" | "auto-hide";
 	notchMode: "fixed" | "auto-hide";
@@ -29,20 +34,20 @@ interface BloomSettings {
 	isDockEnabled: boolean;
 }
 
-const defaultSettings: BloomSettings = {
-	wallpaper: 2,
+const defaultSettings: NookSettings = {
+	wallpaper: 0,
 	dockMode: "fixed",
 	notchMode: "fixed",
-	accentColor: "#e8c5e5",
+	accentColor: "#FF8A3D",
 	isDockEnabled: true
 };
 
 export default function App() {
-	const [settings, setSettings] = useState<BloomSettings>(() => {
-		const saved = localStorage.getItem("bloom-settings");
+	const [settings, setSettings] = useState<NookSettings>(() => {
+		const saved = localStorage.getItem("nook-settings-v2");
 		if (saved) {
 			try {
-				return { ...defaultSettings, ...(JSON.parse(saved) as Partial<BloomSettings>) };
+				return { ...defaultSettings, ...(JSON.parse(saved) as Partial<NookSettings>) };
 			} catch {
 				return defaultSettings;
 			}
@@ -95,7 +100,7 @@ export default function App() {
 
 	const [playback, setPlayback] = useState({
 		isPlaying: false,
-		trackTitle: "Golden Hour Bloom",
+		trackTitle: "Golden Hour Nook",
 		trackArtist: "Aesthetic Lo-Fi",
 		trackCover:
 			"https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&auto=format&fit=crop&q=60",
@@ -120,7 +125,7 @@ export default function App() {
 		root.style.setProperty("--accent-color", settings.accentColor);
 		root.style.setProperty("--accent-hover", settings.accentColor + "cc");
 		root.style.setProperty("--bg-glow", `${settings.accentColor}18`);
-		localStorage.setItem("bloom-settings", JSON.stringify(settings));
+		localStorage.setItem("nook-settings-v2", JSON.stringify(settings));
 	}, [settings]);
 
 	const handleOpenApp = useCallback((appId: string) => {
@@ -202,7 +207,7 @@ export default function App() {
 						<div className="relative w-full h-full pointer-events-auto">
 							<Window
 								id="about"
-								title="the hell is bloom?!"
+								title="the hell is nook?!"
 								isOpen={openApps.includes("about")}
 								isFocused={focusedApp === "about"}
 								isMinimized={minimizedApps.includes("about")}
@@ -215,8 +220,8 @@ export default function App() {
 								viewport={viewport}
 							>
 								<AboutApp
-									githubUrl="https://github.com/SehajveerSingh2005/bloom"
-									downloadUrl="https://github.com/SehajveerSingh2005/bloom/releases/latest"
+									githubUrl="https://github.com/yashinrush/Nook-AI"
+									downloadUrl="https://github.com/yashinrush/Nook-AI/releases/latest"
 									accentColor={settings.accentColor}
 									onOpenApp={handleOpenApp}
 								/>
@@ -245,7 +250,7 @@ export default function App() {
 
 							<Window
 								id="settings"
-								title="bloom brain surgery"
+								title="nook brain surgery"
 								isOpen={openApps.includes("settings")}
 								isFocused={focusedApp === "settings"}
 								isMinimized={minimizedApps.includes("settings")}
@@ -317,7 +322,7 @@ export default function App() {
 
 							<Window
 								id="features"
-								title="bloom propaganda"
+								title="nook propaganda"
 								isOpen={openApps.includes("features")}
 								isFocused={focusedApp === "features"}
 								isMinimized={minimizedApps.includes("features")}

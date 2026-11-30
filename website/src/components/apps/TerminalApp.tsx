@@ -6,16 +6,14 @@ interface TerminalAppProps {
 
 export default function TerminalApp({ accentColor }: TerminalAppProps) {
 	const [history, setHistory] = useState<string[]>([
-		"Initializing Bloom kernel v3.1.2...",
-		"[INFO] Initializing Rust core module",
-		"[INFO] Binding Windows DWM API listeners",
-		"[INFO] Hooking taskbar window position listener",
-		"[INFO] Registering IPC commands: load_pinned_apps, get_app_icon",
-		"[INFO] Loading user settings from settings.json",
-		"[INFO] Setup volume controller listener",
-		"[INFO] Dock window initialized: transparent=true, width=1920",
-		"[INFO] Top notch window initialized: x=0, y=0, height=360",
-		"Bloom startup completed. Welcome!",
+		"Starting Nook...",
+		"[INFO] Migrating settings from older versions: done",
+		"[INFO] Notch ready: Status → Focus → Spotlight → To-Do → Notes → Clipboard",
+		"[INFO] Global shortcuts: Alt+Space (Spotlight), Alt+Shift+V (Clipboard)",
+		"[INFO] Clipboard history: in memory, private copies skipped",
+		"[INFO] Dock mirrors your taskbar pins",
+		"[INFO] Theme: Ember",
+		"Nook is ready. Welcome!",
 		"Type 'help' to see available commands."
 	]);
 	const [input, setInput] = useState("");
@@ -35,18 +33,21 @@ export default function TerminalApp({ accentColor }: TerminalAppProps) {
 			response = [
 				"Available Commands:",
 				"  help         Show this list of commands",
-				"  features     List Bloom's major desktop features",
+				"  features     List Nook's major desktop features",
 				"  systeminfo   Display mock system specs",
-				"  about        Background story of Bloom's engineering",
+				"  about        Background story of Nook's engineering",
 				"  clear        Clear the screen"
 			];
 		} else if (trimmed === "features") {
 			response = [
-				"🌸 Bloom Features Outline:",
-				"  - [Notch Module]: Expandable pill menu for calendar, weather & volume widget status.",
-				"  - [Dock Module]: Pin apps, drag reordering, and hover thumbnail live window previews.",
-				"  - [Audio Module]: Audio-reactive visualizer syncing with current music track beats.",
-				"  - [Lightweight]: Tauri v2 window wrapper with native Rust overlay controls."
+				"🔥 Nook features:",
+				"  - [Focus]      Timed sessions, a ring in the closed notch, quiet banners, streaks.",
+				"  - [Spotlight]  Apps, files, units and AI answers. Alt + Space.",
+				"  - [Clipboard]  Searchable, pinnable history. Alt + Shift + V.",
+				"  - [Notes]      A tabbed scratchpad that saves as you type.",
+				"  - [System]     Live CPU, GPU, memory and network graphs.",
+				"  - [Dock]       Replaces the taskbar with your real pins and live previews.",
+				"  - [Music]      Album art, synced lyrics and a visualizer."
 			];
 		} else if (trimmed === "systeminfo") {
 			response = [
@@ -55,23 +56,23 @@ export default function TerminalApp({ accentColor }: TerminalAppProps) {
 				"  Shell:        Tauri v2 App Overlays",
 				"  Backend:      Rust compiler v1.75+",
 				"  Frontend:     React + TypeScript + TailwindCSS",
-				"  RAM Footprint: 8.4 MB (active)"
+				"  Theme:        Ember"
 			];
 		} else if (trimmed === "about") {
 			response = [
 				"🛠️ Engineering Backstory:",
-				"  Bloom was built as a solution to bulky, resource-heavy customization tools.",
-				"  By replacing Electron with Tauri v2, the app compiles to a native Windows executable",
-				"  that uses only raw system events and standard webview renders, cutting RAM usage by 95%."
+				"  Nook started as a fork of Bloom and grew into its own app: a calmer, warmer",
+				"  notch built around focus. It's written in Rust with Tauri 2 and React, so it",
+				"  runs as a native Windows app and pauses its work when nothing needs it."
 			];
 		} else if (trimmed === "clear") {
 			setHistory([]);
 			return;
 		} else if (trimmed !== "") {
-			response = [`bloom: command not found: '${cmd}'. Type 'help' for available actions.`];
+			response = [`nook: command not found: '${cmd}'. Type 'help' for available actions.`];
 		}
 
-		setHistory((prev) => [...prev, `bloom@system:~$ ${cmd}`, ...response]);
+		setHistory((prev) => [...prev, `nook@system:~$ ${cmd}`, ...response]);
 	};
 
 	const handleSubmit = (e: FormEvent) => {
@@ -87,11 +88,11 @@ export default function TerminalApp({ accentColor }: TerminalAppProps) {
 					<div
 						key={idx}
 						className={`${
-							line.startsWith("bloom@system")
+							line.startsWith("nook@system")
 								? "text-white"
 								: line.startsWith("[INFO]")
 									? "text-white/40"
-									: line.startsWith("bloom: command not found")
+									: line.startsWith("nook: command not found")
 										? "text-rose-400"
 										: "text-emerald-400"
 						}`}
@@ -106,7 +107,7 @@ export default function TerminalApp({ accentColor }: TerminalAppProps) {
 				onSubmit={handleSubmit}
 				className="flex items-center gap-1.5 border-t border-white/5 pt-2 mt-2 select-none"
 			>
-				<span style={{ color: accentColor }}>bloom@system:~$</span>
+				<span style={{ color: accentColor }}>nook@system:~$</span>
 				<input
 					type="text"
 					value={input}

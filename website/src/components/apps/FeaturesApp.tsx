@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Sparkles, Zap, Music, Palette, Layout, Cpu } from "lucide-react";
+import { Sparkles, Target, ClipboardList, NotebookPen, Activity, Layout, Music, ShieldCheck, Palette } from "lucide-react";
 
 interface Feature {
 	id: string;
@@ -12,59 +12,91 @@ interface Feature {
 
 const features: Feature[] = [
 	{
-		id: "spring",
-		icon: <Zap size={20} />,
-		title: "Spring Physics",
-		desc: "Real-time spring animations",
+		id: "notch",
+		icon: <Sparkles size={20} />,
+		title: "Dynamic Notch",
+		desc: "Scroll through everything",
 		detail:
-			"Every window and transition uses live spring physics instead of bezier curves. Motion feels organic.",
-		color: "#fbbf24"
+			"One spring-animated island at the top of your screen. Scroll to move from Focus to Spotlight, To-Do, Notes, Clipboard and more.",
+		color: "#FF8A3D"
 	},
 	{
-		id: "shell",
-		icon: <Layout size={20} />,
-		title: "Shell Control",
-		desc: "Replaces Explorer taskbar",
+		id: "focus",
+		icon: <Target size={20} />,
+		title: "Focus Sessions",
+		desc: "Timer, ring & streaks",
 		detail:
-			"Silences the legacy Windows taskbar at the system level. Full shell control without modifying OS files.",
-		color: "#34d399"
+			"Start a 25, 50 or 90 minute session. A progress ring stays in the closed notch, banners go quiet, and your daily minutes and streak are tracked.",
+		color: "#FFC56B"
+	},
+	{
+		id: "spotlight",
+		icon: <Sparkles size={20} />,
+		title: "Spotlight + AI",
+		desc: "Alt + Space anywhere",
+		detail:
+			"Launch apps, find files, convert units, and ask Gemini with your own free key. Restart and shut down always ask before acting.",
+		color: "#FF9F5A"
+	},
+	{
+		id: "clipboard",
+		icon: <ClipboardList size={20} />,
+		title: "Clipboard History",
+		desc: "Alt + Shift + V",
+		detail:
+			"Recent text and images you've copied. Search, pin the ones to keep, and click to copy again. Password-manager copies are never recorded.",
+		color: "#F59E6B"
+	},
+	{
+		id: "notes",
+		icon: <NotebookPen size={20} />,
+		title: "Quick Notes",
+		desc: "Saves as you type",
+		detail: "A tabbed scratchpad in the notch for the thought you don't want to lose. No save button, no file to find later.",
+		color: "#E8A87C"
+	},
+	{
+		id: "system",
+		icon: <Activity size={20} />,
+		title: "System Monitor",
+		desc: "CPU, GPU, RAM, network",
+		detail: "Live graphs that only run while you're looking at them, plus free space on your system drive.",
+		color: "#FFB37A"
+	},
+	{
+		id: "dock",
+		icon: <Layout size={20} />,
+		title: "Taskbar-Replacing Dock",
+		desc: "Your pins, your order",
+		detail:
+			"Mirrors your real taskbar with the same pinned apps, order, icons and live previews, and hides the native one.",
+		color: "#D9814F"
 	},
 	{
 		id: "music",
 		icon: <Music size={20} />,
-		title: "Music Player",
-		desc: "Live visualizer & controls",
-		detail:
-			"Real-time audio visualization, album art glow, and system media key integration. Supports any source.",
-		color: "#f472b6"
+		title: "Music & Lyrics",
+		desc: "Live synced lyrics",
+		detail: "Album art, playback controls, synced lyrics and a five-band visualizer for whatever is playing.",
+		color: "#FF7A45"
+	},
+	{
+		id: "privacy",
+		icon: <ShieldCheck size={20} />,
+		title: "Private by Default",
+		desc: "Stays on your PC",
+		detail: "Clipboard history lives in memory, notes and settings stay local, and keys never appear in diagnostics.",
+		color: "#C9A27A"
 	},
 	{
 		id: "themes",
 		icon: <Palette size={20} />,
-		title: "Dynamic Theming",
-		desc: "Accent colors everywhere",
-		detail:
-			"Choose any accent color and watch it ripple through windows, dock, notch, and all UI elements.",
-		color: "#a78bfa"
-	},
-	{
-		id: "notch",
-		icon: <Sparkles size={20} />,
-		title: "Dynamic Notch",
-		desc: "Multi-mode top widget",
-		detail:
-			"Floating notch that expands into music player, calendar, or command center. Scroll to switch modes.",
-		color: "#60a5fa"
-	},
-	{
-		id: "perf",
-		icon: <Cpu size={20} />,
-		title: "Rust Core",
-		desc: "Under 10MB idle RAM",
-		detail:
-			"Written in Rust with Tauri v2. Multiple process layers under 10MB idle RAM with near-zero CPU overhead.",
-		color: "#fb923c"
+		title: "Ember Themes",
+		desc: "Dark, light & adaptive",
+		detail: "Warm Ember look by default, with light, custom and Windows-accent themes that reach every surface.",
+		color: "#FFD29A"
 	}
+
 ];
 
 function FeatureCard({ feature }: { feature: Feature }) {
@@ -145,8 +177,8 @@ export default function FeaturesApp() {
 			{/* Header */}
 			<div className="px-6 pt-5 pb-3 shrink-0">
 				<div className="flex items-center gap-2.5">
-					<div className="w-7 h-7 rounded-xl bg-violet-500/15 flex items-center justify-center">
-						<Sparkles size={13} className="text-violet-400" />
+					<div className="w-7 h-7 rounded-xl bg-[#FF8A3D]/15 flex items-center justify-center">
+						<Sparkles size={13} className="text-[#FF8A3D]" />
 					</div>
 					<div>
 						<h1 className="text-[16px] font-bold text-white/90">Features</h1>

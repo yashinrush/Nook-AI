@@ -11,7 +11,7 @@ interface AboutAppProps {
 
 export default function AboutApp({ githubUrl, downloadUrl, accentColor }: AboutAppProps) {
 	const [releaseInfo, setReleaseInfo] = useState({
-		version: "v3.8.3",
+		version: "v1.4.1", // fallback until the latest GitHub release loads
 		downloadUrl: downloadUrl
 	});
 
@@ -59,7 +59,7 @@ export default function AboutApp({ githubUrl, downloadUrl, accentColor }: AboutA
 				{/* Top bar */}
 				<div className="flex items-center justify-between">
 					<div className="flex items-center gap-2">
-						<img src="/Nook.png" alt="" className="w-4 h-4 object-contain opacity-60" />
+						<img src="/nook.png" alt="" className="w-4 h-4 object-contain opacity-60" />
 						<span className="text-[9px] font-bold tracking-[0.2em] uppercase text-white/25">
 							Nook
 						</span>
@@ -77,7 +77,7 @@ export default function AboutApp({ githubUrl, downloadUrl, accentColor }: AboutA
 					{/* Big icon — rotates on hover */}
 					<div className="group cursor-default">
 						<img
-							src="/Nook.png"
+							src="/nook.png"
 							alt="Nook"
 							className="w-20 h-20 object-contain transition-transform duration-500 ease-out group-hover:rotate-180"
 						/>
@@ -94,7 +94,7 @@ export default function AboutApp({ githubUrl, downloadUrl, accentColor }: AboutA
 							weight
 							italic
 							textColor="#ffffff"
-							strokeColor="#5227FF"
+							strokeColor="#FF8A3D"
 							minFontSize={48}
 							invertWeight
 						/>
@@ -108,8 +108,8 @@ export default function AboutApp({ githubUrl, downloadUrl, accentColor }: AboutA
 
 					{/* Tagline */}
 					<p className="text-[10px] text-white/25 mt-3 max-w-[280px] text-center leading-relaxed">
-						A lightweight desktop shell that silences the Windows taskbar and adds a spring-animated
-						notch, a macOS-style dock, and volume/brightness overlays — all under 10MB idle RAM.
+						A notch and dock for Windows. Focus sessions, Spotlight with AI, clipboard history, quick
+						notes and a live system monitor, all one scroll away in a spring-animated island.
 					</p>
 				</div>
 

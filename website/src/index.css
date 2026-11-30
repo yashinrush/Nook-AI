@@ -2,9 +2,9 @@
 @import "tailwindcss";
 
 :root {
-	--bg-glow: rgba(232, 197, 229, 0.15);
-	--accent-color: #e8c5e5;
-	--accent-hover: #f3d6f1;
+	--bg-glow: rgba(255, 138, 61, 0.15);
+	--accent-color: #FF8A3D;
+	--accent-hover: #FFC56B;
 	--text-primary: #ffffff;
 	--text-secondary: rgba(255, 255, 255, 0.65);
 
@@ -14,7 +14,7 @@
 
 	font-family: var(--font-sans);
 	color: var(--text-primary);
-	background-color: #0b0d13;
+	background-color: #0B0A09;
 	user-select: none;
 	overflow: hidden;
 }
@@ -83,10 +83,10 @@ body {
 }
 
 /* ==========================================================================
-   Bloom Notch CSS (Ported directly from src/App.css)
+   Nook Notch CSS (Ported directly from src/App.css)
    ========================================================================== */
 
-.bloom {
+.nook {
 	display: flex;
 	align-items: center;
 	justify-content: flex-start;
@@ -110,7 +110,7 @@ body {
 	transition: background 0.3s ease;
 }
 
-.bloom.expanded {
+.nook.expanded {
 	--notch-bg: rgba(0, 0, 0, 0.92);
 }
 
@@ -134,8 +134,8 @@ body {
 }
 
 /* Concave top corners ("bridge" to screen edge) */
-.bloom.is-impacted::before,
-.bloom.is-impacted::after {
+.nook.is-impacted::before,
+.nook.is-impacted::after {
 	content: "";
 	position: absolute;
 	top: 0;
@@ -154,7 +154,7 @@ body {
 	}
 }
 
-.bloom.is-impacted::before {
+.nook.is-impacted::before {
 	left: -13px;
 	-webkit-mask-image: radial-gradient(circle at 0% 100%, transparent 12.5px, black 13px);
 	mask-image: radial-gradient(circle at 0% 100%, transparent 12.5px, black 13px);
@@ -167,7 +167,7 @@ body {
 	);
 }
 
-.bloom.is-impacted::after {
+.nook.is-impacted::after {
 	right: -13px;
 	-webkit-mask-image: radial-gradient(circle at 100% 100%, transparent 12.5px, black 13px);
 	mask-image: radial-gradient(circle at 100% 100%, transparent 12.5px, black 13px);
@@ -581,7 +581,7 @@ body {
 }
 
 /* ==========================================================================
-   Bloom Dock CSS (Ported directly from src/Dock.css)
+   Nook Dock CSS (Ported directly from src/Dock.css)
    ========================================================================== */
 
 .dock-container {
@@ -947,27 +947,27 @@ body {
 	z-index: 1;
 }
 
-.bloom.calendar-mode {
+.nook.calendar-mode {
 	padding-top: 4px;
 	border-radius: 0 0 28px 28px !important;
 }
 
 /* ==========================================================================
-   Native Bloom notch parity (ported from the desktop app's App.css)
+   Native Nook notch parity (ported from the desktop app's App.css)
    ========================================================================== */
 
 /* Flat pill like the app — no border */
-.bloom {
+.nook {
 	--notch-bg: rgba(0, 0, 0, 0.8);
 	border: none;
 }
 
-.bloom.expanded {
+.nook.expanded {
 	--notch-bg: rgba(0, 0, 0, 0.92);
 }
 
-.bloom.is-impacted::before,
-.bloom.is-impacted::after {
+.nook.is-impacted::before,
+.nook.is-impacted::after {
 	opacity: 1;
 	animation: none;
 }
