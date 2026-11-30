@@ -18,6 +18,20 @@ const VITE_PORT = 1431;
 const CDP_PORT = 9334;
 const WALLPAPER = "/website/src/assets/wallpaper-ember-dusk.jpg";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ASSETS = path.join(HERE, "assets");
+const dataUrl = (file) =>
+	`data:image/${file.endsWith(".png") ? "png" : "jpeg"};base64,${fs.readFileSync(path.join(ASSETS, file)).toString("base64")}`;
+
+// Original sample art (scripts/ui-smoke/make-assets.py), never real logos or albums.
+const DOCK_APPS = [
+	["File Explorer", "files", true],
+	["Browser", "browser", true],
+	["Code", "code", true],
+	["Music", "music", true],
+	["Mail", "mail", false],
+	["Photos", "photos", false],
+	["Terminal", "terminal", true],
+].map(([name, icon, running], i) => ({ name, path: `C:\\Apps\\${name}.exe`, icon: dataUrl(`icon-${icon}.png`), is_running: running, is_pinned: true, hwnd: running ? 1000 + i : undefined }));
 
 // Sample content so the panels aren't empty.
 const SEED = `(() => {
@@ -133,6 +147,47 @@ async function main() {
 		await mouse("mouseMoved", 20, 590);
 		await sleep(1500);
 		await shot("focus-closed", 40, 420);
+
+		// ---- Phase 2: mascot eyes, status and music (fresh page with eyes on).
+		const wallpaperCss = `(() => { const s = document.createElement('style'); s.textContent = 'html, body { background: #0b0a09 url(${WALLPAPER}) center 70% / cover no-repeat !important; }'; document.head.appendChild(s); return true; })()`;
+		await send("Page.addScriptToEvaluateOnNewDocument", { source: "localStorage.setItem('nook-mascot-eyes-enabled', 'true'); localStorage.removeItem('nook-focus-session');" });
+		await send("Page.navigate", { url: `http://localhost:${VITE_PORT}/index.html` });
+		await sleep(5000);
+		await evalJs(wallpaperCss);
+		// The notch finishes its intro on first hover; then leave so it rests.
+		s = await state();
+		await mouse("mouseMoved", s.x, s.top + 15);
+		await sleep(1200);
+		await mouse("mouseMoved", 20, 590);
+		await sleep(1500);
+		await shot("eyes", 40, 420);
+
+		const cover = dataUrl("album-cover.jpg");
+		await evalJs(`(() => { window.__emit('media-update', { title: 'Paper Sky', artist: 'Lumen Coast', is_playing: true, has_media: true, artwork: [${JSON.stringify(cover)}], position_ms: 72000, duration_ms: 214000, seek_enabled: true, position_updated_at: Date.now() }); return true; })()`);
+		await mouse("mouseMoved", 20, 590);
+		await sleep(2000);
+		await shot("music-compact", 40, 420);
+		s = await state();
+		await mouse("mouseMoved", s.x, s.top + 15);
+		await sleep(1500);
+		await shot("music");
+
+		// ---- Phase 3: the dock.
+		await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mockResults.load_pinned_apps = () => ${JSON.stringify(DOCK_APPS)}; window.__mockResults.get_active_windows = () => ${JSON.stringify(DOCK_APPS.filter((a) => a.is_running))}; window.__mockResults.get_dock_mode_for_window = () => 'fixed'; window.__mockResults.get_app_icon = () => null;` });
+		await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 240, deviceScaleFactor: 2, mobile: false });
+		await send("Page.navigate", { url: `http://localhost:${VITE_PORT}/dock.html` });
+		await sleep(6000);
+		await evalJs(wallpaperCss.replace("center 70%", "center 92%"));
+		await sleep(800);
+		const dock = await evalJs(`(() => { const d = document.querySelector('.dock'); if (!d) return null; const r = d.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+		if (dock && dock.w > 0) {
+			const pad = 28;
+			const { data } = await send("Page.captureScreenshot", { format: "png", clip: { x: Math.max(0, dock.x - pad), y: Math.max(0, dock.y - pad), width: dock.w + pad * 2, height: Math.min(240 - Math.max(0, dock.y - pad), dock.h + pad * 2), scale: 1 } });
+			fs.writeFileSync(path.join(OUT, "dock.png"), Buffer.from(data, "base64"));
+			console.log("  ✓", "docs/screenshots/dock.png");
+		} else {
+			console.log("  ✗ dock not found");
+		}
 
 		try { await send("Browser.close"); } catch {}
 	} finally {

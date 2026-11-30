@@ -62,8 +62,14 @@
     jack_list_devices: () => [],
     wifi_list_networks: () => ({ networks: [] }),
     shelf_thumbnail: () => ({ thumb: null }),
+    get_custom_icons: () => ({}),
+    load_pinned_apps: () => [],
+    get_active_windows: () => [],
     save_setting: ({ key, value }) => { settings[key] = value; fire("settings-changed", { key, value }); },
   };
+
+  // Scripts can add or override commands (e.g. dock apps for screenshots).
+  window.__mockResults = results;
 
   function fire(event, payload) {
     for (const id of listeners.get(event) || []) {

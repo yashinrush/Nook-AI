@@ -62,11 +62,27 @@ A notch at the top of your screen that adapts to what you're doing. Scroll or sw
   </tr>
 </table>
 
-While a focus session runs, its ring and countdown stay in the closed notch:
+### Music
 
-<div align="center">
-<img src="docs/screenshots/focus-closed.png" width="320" alt="Closed notch showing a focus ring and countdown next to the clock" />
-</div>
+Whatever is playing shows up in the notch: album art with a glow, a live visualizer, seek bar and controls, and synced lyrics one tap away.
+
+<table>
+  <tr>
+    <td align="center" width="62%"><img src="docs/screenshots/music.png" alt="Expanded music player with album art, seek bar and controls" /><br />Hover for the full player</td>
+    <td align="center" width="38%"><img src="docs/screenshots/music-compact.png" alt="Closed notch with visualizer, clock and album art" /><br />At rest: visualizer, clock and cover</td>
+  </tr>
+</table>
+
+### The closed notch
+
+At rest the notch is just a clock, and it can show a little more:
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/eyes.png" alt="Closed notch with mascot eyes next to the clock" /><br /><b>Mascot eyes</b> that blink and watch your cursor near the notch<br /><sub>Command Center › eye button</sub></td>
+    <td align="center" width="50%"><img src="docs/screenshots/focus-closed.png" alt="Closed notch showing a focus ring and countdown next to the clock" /><br /><b>Focus ring</b> and countdown while a session runs</td>
+  </tr>
+</table>
 
 <br />
 
@@ -103,7 +119,7 @@ In Smart and Peek the notch stays fully clickable when it's revealed. Only a thi
 A taskbar that moves. Drag icons to reorder, hover for window previews, and right-click for a context menu that always opens above the dock.
 
 <div align="center">
-<img src="docs/screenshots/dock.png" width="520" alt="The Nook dock with pinned apps" />
+<img src="docs/screenshots/dock.png" width="620" alt="The Nook dock with the Nook start button, search, calendar and pinned apps" />
 </div>
 
 <br />

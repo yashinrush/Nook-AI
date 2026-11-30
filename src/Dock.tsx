@@ -377,7 +377,7 @@ const Dock = memo(function Dock() {
       // Load custom icons
       try {
         const icons = await invoke<Record<string, string>>('get_custom_icons');
-        setCustomIcons(icons);
+        setCustomIcons(icons ?? {});
       } catch (_) {}
     };
     init();
