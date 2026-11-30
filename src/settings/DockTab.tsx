@@ -11,11 +11,38 @@ const START_ICON_PRESETS = [
   { key: "windows", src: "/windows.png", label: "Windows" },
 ];
 
+const START_ICON_MAX_SIZE = 128;
+
+/** Draws the image onto a canvas no larger than maxSize x maxSize and returns a PNG data URL. */
+function downscaleToPng(src: string, maxSize: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth || maxSize;
+      const h = img.naturalHeight || maxSize;
+      const ratio = Math.min(1, maxSize / w, maxSize / h);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(w * ratio));
+      canvas.height = Math.max(1, Math.round(h * ratio));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        reject(new Error("Canvas 2D context unavailable"));
+        return;
+      }
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/png"));
+    };
+    img.onerror = () => reject(new Error("Could not decode image"));
+    img.src = src;
+  });
+}
+
 const startIconTileStyle = (active: boolean): CSSProperties => ({
   width: "48px",
   height: "48px",
   borderRadius: "12px",
-  border: active ? "2px solid var(--nectar-accent, #007aff)" : "2px solid rgba(255,255,255,0.1)",
+  border: active ? "2px solid var(--nook-accent, #007aff)" : "2px solid rgba(255,255,255,0.1)",
   background: active ? "rgba(0,122,255,0.15)" : "rgba(255,255,255,0.05)",
   display: "flex",
   alignItems: "center",
@@ -95,8 +122,13 @@ export function DockTab({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      handleStartIconChange(`custom:${reader.result as string}`);
+    reader.onload = async () => {
+      try {
+        const dataUrl = await downscaleToPng(reader.result as string, START_ICON_MAX_SIZE);
+        handleStartIconChange(`custom:${dataUrl}`);
+      } catch (err) {
+        console.error("Failed to process start icon:", err);
+      }
     };
     reader.readAsDataURL(file);
     e.target.value = "";

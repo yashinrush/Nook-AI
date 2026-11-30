@@ -51,7 +51,7 @@ body {
   height: 240px;
   top: -100px;
   left: -70px;
-  background: radial-gradient(circle, #007aff 0%, rgba(0, 122, 255, 0) 72%);
+  background: radial-gradient(circle, #FF8A3D 0%, rgba(255, 138, 61, 0) 72%);
 }
 
 .title-bar {
@@ -152,7 +152,7 @@ body {
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(0, 122, 255, 0.28) 0%, rgba(0, 122, 255, 0) 70%);
+  background: radial-gradient(circle, rgba(255, 138, 61, 0.28) 0%, rgba(255, 138, 61, 0) 70%);
   margin-bottom: 4px;
 }
 
@@ -231,13 +231,13 @@ p {
 }
 
 .btn-primary {
-  background: linear-gradient(180deg, #1a86ff, #007aff);
-  color: #ffffff;
-  box-shadow: 0 2px 10px rgba(0, 122, 255, 0.35);
+  background: linear-gradient(135deg, #FF8A3D, #FFC56B);
+  color: #1A0D04;
+  box-shadow: 0 2px 10px rgba(255, 138, 61, 0.35);
 }
 
 .btn-primary:hover:not(:disabled) {
-  box-shadow: 0 3px 16px rgba(0, 122, 255, 0.5);
+  box-shadow: 0 3px 16px rgba(255, 138, 61, 0.5);
 }
 
 .btn-secondary {
@@ -294,7 +294,7 @@ p {
 }
 
 .path-input:focus {
-  border-color: rgba(0, 122, 255, 0.6);
+  border-color: rgba(255, 138, 61, 0.6);
 }
 
 .radio-group {
@@ -318,12 +318,12 @@ p {
 }
 
 .radio-option.selected {
-  border-color: rgba(0, 122, 255, 0.6);
-  background: rgba(0, 122, 255, 0.12);
+  border-color: rgba(255, 138, 61, 0.6);
+  background: rgba(255, 138, 61, 0.12);
 }
 
 .radio-option input {
-  accent-color: #007aff;
+  accent-color: #FF8A3D;
 }
 
 .radio-title {
@@ -363,11 +363,11 @@ p {
 }
 
 .toggle-track.on {
-  background: #007aff;
+  background: #FF8A3D;
 }
 
 .toggle-track:focus-visible {
-  box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.5);
+  box-shadow: 0 0 0 2px rgba(255, 138, 61, 0.5);
 }
 
 .toggle-thumb {
@@ -393,7 +393,7 @@ p {
 .progress-fill {
   position: relative;
   height: 100%;
-  background: linear-gradient(90deg, #0068dd, #007aff);
+  background: linear-gradient(90deg, #FF8A3D, #FFC56B);
   border-radius: 4px;
   overflow: hidden;
 }
@@ -468,8 +468,8 @@ p {
 }
 
 .chip-selected {
-  border-color: rgba(0, 122, 255, 0.7);
-  background: rgba(0, 122, 255, 0.18);
+  border-color: rgba(255, 138, 61, 0.7);
+  background: rgba(255, 138, 61, 0.18);
   color: #ffffff;
 }
 
@@ -513,7 +513,7 @@ p {
 }
 
 .feedback-textarea:focus {
-  border-color: rgba(0, 122, 255, 0.6);
+  border-color: rgba(255, 138, 61, 0.6);
 }
 
 .feedback-note {

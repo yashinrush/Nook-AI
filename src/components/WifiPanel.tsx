@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useNotchKeyboard } from "./panelKit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -58,6 +59,8 @@ interface WifiPanelProps {
 }
 
 export function WifiPanel({ enabled, onToggle, onBack, onPinChange }: WifiPanelProps) {
+	// The password field needs keystrokes; the notch window refuses focus otherwise.
+	const keyboard = useNotchKeyboard();
 	const [list, setList] = useState<WifiNetworkList | null>(null);
 	const [scanning, setScanning] = useState(false);
 	const [selected, setSelected] = useState<string | null>(null);
@@ -202,11 +205,12 @@ export function WifiPanel({ enabled, onToggle, onBack, onPinChange }: WifiPanelP
 						type="password"
 						placeholder="Password"
 						autoFocus
+						ref={(el) => { if (el) keyboard.grab(); }}
 						value={password}
 						disabled={isBusy}
 						onChange={(e) => setPassword(e.target.value)}
-						onFocus={() => onPinChange(true)}
-						onBlur={() => onPinChange(false)}
+						onFocus={() => { keyboard.grab(); onPinChange(true); }}
+						onBlur={() => { keyboard.release(); onPinChange(false); }}
 						onKeyDown={(e) => {
 							e.stopPropagation();
 							if (e.key === "Enter" && password) void connect(n, true);

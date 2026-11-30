@@ -17,7 +17,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { SettingRow } from "./SettingRow";
 import { Dropdown } from "./Dropdown";
 
-const DEFAULT_GEMINI_KEY = import.meta.env.VITE_GEMINI_API_KEY || "";
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash";
 
 const MODEL_OPTIONS = [
@@ -36,8 +35,8 @@ interface GeneralTabProps {
   toggleUpdateIndicator: () => void;
   lowBatteryThreshold: number;
   handleThresholdChange: (val: number) => void;
-  restartNectar: () => void;
-  quitNectar: () => void;
+  restartNook: () => void;
+  quitNook: () => void;
 }
 
 export function GeneralTab({
@@ -49,11 +48,11 @@ export function GeneralTab({
   toggleUpdateIndicator,
   lowBatteryThreshold,
   handleThresholdChange,
-  restartNectar,
-  quitNectar,
+  restartNook,
+  quitNook,
 }: GeneralTabProps) {
   const [geminiKey, setGeminiKey] = useState(
-    () => localStorage.getItem("nook-gemini-api-key") ?? DEFAULT_GEMINI_KEY
+    () => localStorage.getItem("nook-gemini-api-key") ?? ""
   );
   const [geminiModel, setGeminiModel] = useState(
     () => localStorage.getItem("nook-gemini-model") ?? DEFAULT_GEMINI_MODEL
@@ -76,15 +75,20 @@ export function GeneralTab({
   };
 
   const handleTestKey = async () => {
-    const keyToTest = geminiKey.trim() || DEFAULT_GEMINI_KEY;
+    const keyToTest = geminiKey.trim();
+    if (!keyToTest) {
+      setTestStatus("error");
+      setTestMsg("Paste your own Gemini API key first.");
+      return;
+    }
     setTestStatus("testing");
     setTestMsg("");
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${keyToTest}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "x-goog-api-key": keyToTest },
           body: JSON.stringify({ contents: [{ parts: [{ text: "Ping" }] }] }),
         }
       );
@@ -153,6 +157,7 @@ export function GeneralTab({
           label="Gemini API Key"
           desc="Power AI search, calculations, and answers in Spotlight"
         >
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
               <input
@@ -162,10 +167,10 @@ export function GeneralTab({
                 placeholder="Paste Gemini API Key"
                 spellCheck={false}
                 style={{
-                  background: "rgba(255, 255, 255, 0.07)",
-                  border: "1px solid rgba(255, 255, 255, 0.12)",
+                  background: "var(--nook-group-bg)",
+                  border: "1px solid var(--nook-border)",
                   borderRadius: "7px",
-                  color: "#ffffff",
+                  color: "var(--nook-text)",
                   padding: "5px 28px 5px 8px",
                   fontSize: "11px",
                   width: "190px",
@@ -181,7 +186,8 @@ export function GeneralTab({
                   right: "4px",
                   background: "transparent",
                   border: "none",
-                  color: "rgba(255, 255, 255, 0.5)",
+                  color: "var(--nook-text)",
+                  opacity: 0.5,
                   cursor: "pointer",
                   padding: "2px",
                   display: "flex",
@@ -206,20 +212,20 @@ export function GeneralTab({
                     ? "rgba(74, 222, 128, 0.2)"
                     : testStatus === "error"
                     ? "rgba(239, 68, 68, 0.2)"
-                    : "rgba(255, 255, 255, 0.1)",
+                    : "var(--nook-group-bg)",
                 border:
                   "1px solid " +
                   (testStatus === "success"
                     ? "#4ade80"
                     : testStatus === "error"
                     ? "#ef4444"
-                    : "rgba(255, 255, 255, 0.16)"),
+                    : "var(--nook-border)"),
                 color:
                   testStatus === "success"
                     ? "#4ade80"
                     : testStatus === "error"
                     ? "#ef4444"
-                    : "#ffffff",
+                    : "var(--nook-text)",
                 padding: "5px 10px",
                 borderRadius: "7px",
                 fontSize: "11px",
@@ -244,6 +250,10 @@ export function GeneralTab({
                 "Test Key"
               )}
             </button>
+          </div>
+          <div style={{ fontSize: "10px", color: "var(--nook-text)", opacity: 0.55 }}>
+            Get a free key at aistudio.google.com — it's stored only on this PC.
+          </div>
           </div>
         </SettingRow>
 
@@ -279,8 +289,8 @@ export function GeneralTab({
 
       <div className="setting-group-label">App</div>
       <div className="setting-group">
-        <SettingRow icon={RefreshCw} label="Restart Nook" desc="Reinitialize all components" action onClick={restartNectar} />
-        <SettingRow icon={LogOut} label="Quit Nook" desc="Exit application completely" action danger onClick={quitNectar} divider={false} />
+        <SettingRow icon={RefreshCw} label="Restart Nook" desc="Reinitialize all components" action onClick={restartNook} />
+        <SettingRow icon={LogOut} label="Quit Nook" desc="Exit application completely" action danger onClick={quitNook} divider={false} />
       </div>
     </>
   );

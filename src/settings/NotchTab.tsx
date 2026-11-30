@@ -17,6 +17,7 @@ import {
   BellRing,
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { NookFeaturesSection } from "./NookFeaturesSection";
 import { Dropdown } from "./Dropdown";
 import { useCaldav } from "../hooks/useCaldav";
 import { StatusWidgetConfig } from "../components/StatusWidgetConfig";
@@ -345,6 +346,8 @@ export function NotchTab({
       <div className="setting-group">
         <StatusWidgetConfig value={statusWidgets} onChange={handleWidgetsChange} hasBattery={hasBattery} />
       </div>
+
+      <NookFeaturesSection />
     </>
   );
 }

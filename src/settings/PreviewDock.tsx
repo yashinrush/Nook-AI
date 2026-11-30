@@ -9,15 +9,12 @@ import type { useSettings } from "./useSettings";
 
 type Settings = ReturnType<typeof useSettings>;
 
+// Mirrors resolveStartIcon in Dock.tsx.
 function startIconSource(icon: string) {
-	const icons: Record<string, string> = {
-		default: "/bloom.png",
-		windows: "/windows-11.png",
-		"bloom-colorful": "/bloom-colorful.png",
-		"bloom-golden": "/bloom-golden.png",
-		"bloom-biscuit": "/bloom-biscuit.png"
-	};
-	return icon.startsWith("custom:") ? icon.slice(7) : (icons[icon] ?? "/bloom.png");
+	if (icon === "windows") return "/windows.png";
+	if (icon === "app") return "/nook-app.png";
+	if (icon.startsWith("custom:")) return icon.slice("custom:".length);
+	return "/nook.png";
 }
 
 function TaskViewIcon() {
@@ -132,7 +129,7 @@ export function PreviewDock({ settings, revealed }: { settings: Settings; reveal
 				<div className="dock-reorder-container">
 					{item(
 						"Start",
-						<img src={startIconSource(settings.startIcon)} alt="" className="bloom-icon-img" />,
+						<img src={startIconSource(settings.startIcon)} alt="" className="nook-icon-img" />,
 						false,
 						"start"
 					)}

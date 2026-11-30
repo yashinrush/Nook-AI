@@ -13,7 +13,7 @@
   border: none;
   border-radius: 0;
   background: transparent;
-  color: var(--nectar-text, #eceff7);
+  color: var(--nook-text, #eceff7);
   opacity: 0.82;
   display: flex;
   align-items: center;

@@ -24,7 +24,7 @@ export const WIRED_DEVICE_LOOKS: { art: DeviceArtKey; label: string }[] = [
 	{ art: "microphone", label: "Microphone" }
 ];
 
-const KEY = "bloom-device-looks";
+const KEY = "nook-device-looks";
 const PICKABLE = new Set<string>([...DEVICE_LOOKS, ...WIRED_DEVICE_LOOKS].map((look) => look.art));
 
 /** The saved picks, by device name, from the setting's JSON. */

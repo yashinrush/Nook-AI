@@ -76,9 +76,9 @@ fn run_hidden(program: &str, args: &[&str]) -> Option<String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
 }
 
-fn stop_running_nectar() {
+fn stop_running_nook() {
     let not_self = format!("PID ne {}", std::process::id());
-    for exe_name in ["nook.exe", "nectar.exe"] {
+    for exe_name in ["nook.exe"] {
         let filters = ["/FI", &format!("IMAGENAME eq {}", exe_name), "/FI", not_self.as_str()];
 
         let still_running = || {
@@ -146,7 +146,15 @@ pub fn run() {
     let Ok(exe) = std::env::current_exe() else { return };
     let Some(install_dir) = exe.parent().map(Path::to_path_buf) else { return };
 
-    let all_users = crate::uninstall_registry::install_scope(&install_dir).unwrap_or(false);
+    // Never recursively delete a folder we can't prove is a Nook install
+    // (e.g. a portable copy sitting in Downloads).
+    let Some(all_users) = crate::uninstall_registry::install_scope(&install_dir) else {
+        message(
+            "This copy of Nook doesn't look like an installed one, so there's nothing to uninstall. Delete it yourself, or use Windows Settings > Apps.",
+            MB_OK | MB_ICONINFORMATION,
+        );
+        return;
+    };
 
     if all_users && !is_elevated() {
         if !relaunch_elevated(&exe) {
@@ -163,7 +171,7 @@ pub fn run() {
         return;
     }
 
-    stop_running_nectar();
+    stop_running_nook();
     restore_taskbar_if_left_hidden();
     remove_shortcuts(all_users);
     remove_registry(all_users);

@@ -21,6 +21,23 @@ import {
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { listen } from '@tauri-apps/api/event';
+
+function itemsFromPaths(paths: string[]): ShelfItem[] {
+  return paths.map((filePath) => {
+    const parts = filePath.replace(/\\/g, '/').split('/');
+    const name = parts[parts.length - 1] || filePath;
+    const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+    return {
+      id: `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      name,
+      path: filePath,
+      size: 0,
+      type: ext ? `file/${ext}` : 'file',
+      addedAt: Date.now(),
+    };
+  });
+}
 
 export interface ShelfItem {
   id: string;
@@ -105,6 +122,39 @@ export const FileShelf: React.FC<FileShelfProps> = ({
 
 
 
+  // Adds real file paths, then fills in thumbnails (data URIs, so they survive
+  // restarts) from the backend previewer.
+  const addPaths = useCallback((paths: string[]) => {
+    const fresh = itemsFromPaths(paths);
+    setItems((prev) => [...fresh, ...prev.filter((p) => !paths.includes(p.path))]);
+    for (const item of fresh) {
+      invoke<{ thumb?: string | null }>('shelf_thumbnail', { path: item.path })
+        .then((preview) => {
+          if (preview?.thumb) {
+            setItems((prev) => prev.map((p) => (p.id === item.id ? { ...p, previewUrl: preview.thumb! } : p)));
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  // Files dropped on the notch arrive from the native drop target with their
+  // real paths (WebView2's HTML File objects have none).
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    listen<{ paths?: string[] }>('shelf-drag-drop', (event) => {
+      const paths = event.payload.paths ?? [];
+      if (paths.length) addPaths(paths);
+      setIsHoveringDrop(false);
+      onDropComplete?.();
+    }).then((fn) => (disposed ? fn() : (unlisten = fn)));
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [addPaths, onDropComplete]);
+
   const handleAddFiles = useCallback(async () => {
     try {
       const selected = await openDialog({
@@ -114,25 +164,11 @@ export const FileShelf: React.FC<FileShelfProps> = ({
       if (!selected) return;
 
       const filePaths = Array.isArray(selected) ? selected : [selected];
-      const newItems: ShelfItem[] = filePaths.map((filePath) => {
-        const parts = filePath.replace(/\\/g, '/').split('/');
-        const name = parts[parts.length - 1] || filePath;
-        const ext = name.split('.').pop()?.toLowerCase() || '';
-        return {
-          id: `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-          name,
-          path: filePath,
-          size: 0,
-          type: ext ? `file/${ext}` : 'file',
-          addedAt: Date.now(),
-        };
-      });
-
-      setItems((prev) => [...newItems, ...prev]);
+      addPaths(filePaths);
     } catch (err) {
       console.error('Error opening dialog:', err);
     }
-  }, []);
+  }, [addPaths]);
 
   const handleRemove = useCallback((id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -216,8 +252,11 @@ export const FileShelf: React.FC<FileShelfProps> = ({
     setIsHoveringDrop(false);
     onDropComplete?.();
 
-    const files = Array.from(e.dataTransfer.files);
-    if (!files || files.length === 0) return;
+    // On the primary notch the native drop target handles drops (with paths).
+    // WebView2's File objects carry no path, so a pathless card couldn't be
+    // opened or dragged back out: only keep files that have one.
+    const files = Array.from(e.dataTransfer.files).filter((f) => (f as any).path);
+    if (files.length === 0) return;
 
     const newItems: ShelfItem[] = files.map((file) => {
       const fullPath = (file as any).path || '';
@@ -261,7 +300,7 @@ export const FileShelf: React.FC<FileShelfProps> = ({
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        padding: '8px 12px 6px',
+        padding: '10px 16px 10px',
         color: '#eceff7',
         userSelect: 'none',
         boxSizing: 'border-box',
@@ -292,7 +331,7 @@ export const FileShelf: React.FC<FileShelfProps> = ({
           alignItems: 'center',
           justifyContent: 'space-between',
           width: '100%',
-          paddingBottom: '6px',
+          paddingBottom: '8px',
           borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
           flexShrink: 0,
         }}
@@ -305,8 +344,8 @@ export const FileShelf: React.FC<FileShelfProps> = ({
               whileHover={{ scale: 1.08 }}
               whileTap={{ scale: 0.92 }}
               style={{
-                width: '22px',
-                height: '22px',
+                width: '24px',
+                height: '24px',
                 borderRadius: '50%',
                 backgroundColor: 'rgba(255, 255, 255, 0.1)',
                 border: '1px solid rgba(255, 255, 255, 0.1)',
@@ -325,13 +364,13 @@ export const FileShelf: React.FC<FileShelfProps> = ({
           )}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '-0.01em', color: '#ffffff' }}>
+            <span style={{ fontSize: '13px', fontWeight: 800, letterSpacing: '-0.01em', color: '#ffffff' }}>
               File<span style={{ color: '#22c55e' }}>Shelf</span>
             </span>
             <span
               style={{
-                fontSize: '9px',
-                padding: '1.5px 6px',
+                fontSize: '10px',
+                padding: '2px 7px',
                 borderRadius: '999px',
                 backgroundColor: items.length > 0 ? 'rgba(34, 197, 94, 0.2)' : 'rgba(255, 255, 255, 0.1)',
                 color: items.length > 0 ? '#4ade80' : 'rgba(255, 255, 255, 0.6)',
@@ -483,16 +522,16 @@ export const FileShelf: React.FC<FileShelfProps> = ({
                   whileHover={{ y: -3, scale: 1.02 }}
                   whileTap={{ scale: 0.97 }}
                   style={{
-                    width: '92px',
-                    minWidth: '92px',
-                    height: '116px',
-                    borderRadius: '10px',
+                    width: '104px',
+                    minWidth: '104px',
+                    height: '128px',
+                    borderRadius: '12px',
                     backgroundColor: 'rgba(255, 255, 255, 0.06)',
                     border: '1px solid rgba(255, 255, 255, 0.1)',
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
-                    padding: '6px 6px 4px',
+                    padding: '8px 7px 6px',
                     cursor: 'grab',
                     position: 'relative',
                     overflow: 'hidden',
@@ -531,7 +570,7 @@ export const FileShelf: React.FC<FileShelfProps> = ({
                   <div
                     style={{
                       width: '100%',
-                      height: '46px',
+                      height: '54px',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -570,7 +609,7 @@ export const FileShelf: React.FC<FileShelfProps> = ({
                     <div
                       style={{
                         width: '100%',
-                        fontSize: '10.5px',
+                        fontSize: '11px',
                         fontWeight: 600,
                         color: '#ffffff',
                         overflow: 'hidden',
@@ -586,7 +625,7 @@ export const FileShelf: React.FC<FileShelfProps> = ({
                     {item.size > 0 ? (
                       <div
                         style={{
-                          fontSize: '8.5px',
+                          fontSize: '9.5px',
                           color: 'rgba(255, 255, 255, 0.5)',
                           marginTop: '2px',
                           lineHeight: '1.1',
@@ -598,7 +637,7 @@ export const FileShelf: React.FC<FileShelfProps> = ({
                     ) : (
                       <div
                         style={{
-                          fontSize: '8.5px',
+                          fontSize: '9.5px',
                           color: '#4ade80',
                           marginTop: '2px',
                           fontWeight: 500,

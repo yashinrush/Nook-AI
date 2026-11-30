@@ -28,9 +28,12 @@ import {
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
+import { useClipboardHistory } from './ClipboardPanel';
 
 interface SpotlightProps {
   onBack: () => void;
+  /** Take keyboard focus on open (hotkey/button) instead of waiting for a click. */
+  grabFocus?: boolean;
 }
 
 interface SearchResult {
@@ -447,13 +450,26 @@ function setKeyboardFocus(focused: boolean) {
   }
 }
 
-export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
+export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack, grabFocus = false }) => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [installedApps, setInstalledApps] = useState<any[]>([]);
   const [fileResults, setFileResults] = useState<SearchFileResult[]>([]);
   const [clipboardSnippet, setClipboardSnippet] = useState<string>('');
-  const [clipboardHistory, setClipboardHistory] = useState<string[]>([]);
+  // From the in-memory clipboard history (which skips password-manager copies).
+  const clipEntries = useClipboardHistory();
+  const clipboardHistory = useMemo(
+    () => clipEntries.filter((c) => c.kind === 'text' && c.text).map((c) => c.text!.trim()),
+    [clipEntries]
+  );
+  // The configured global shortcut, shown in the footer ("alt+space" -> "Alt + Space").
+  const spotlightShortcut = useMemo(() => {
+    const raw = localStorage.getItem('nook-spotlight-hotkey') ?? 'alt+space';
+    if (raw === 'off') return '';
+    return raw.split('+').map((p) => (p.length <= 1 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1))).join(' + ');
+  }, []);
+  // Restart / shut down need a second Enter to confirm.
+  const [pendingPower, setPendingPower] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // AI query & conversation state
@@ -467,8 +483,18 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
   const resultsContainerRef = useRef<HTMLDivElement>(null);
 
   // Auto focus & load apps, clipboard, and recent history
+  // The notch window only accepts keystrokes while it holds keyboard focus;
+  // always hand it back when Spotlight closes, however it closes.
+  useEffect(() => {
+    if (grabFocus) setKeyboardFocus(true);
+    return () => setKeyboardFocus(false);
+  }, [grabFocus]);
+
   useEffect(() => {
     inputRef.current?.focus();
+
+    // Older versions kept copied text on disk in plain text; remove it.
+    try { localStorage.removeItem('nook-clipboard-history'); } catch {}
 
     // Clipboard preview
     readText()
@@ -476,13 +502,6 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
         if (text && text.trim().length > 0) {
           const trimmed = text.trim();
           setClipboardSnippet(trimmed);
-          try {
-            const rawHist = localStorage.getItem('nook-clipboard-history');
-            const hist: string[] = rawHist ? JSON.parse(rawHist) : [];
-            const filtered = [trimmed, ...hist.filter((item) => item !== trimmed)].slice(0, 8);
-            setClipboardHistory(filtered);
-            localStorage.setItem('nook-clipboard-history', JSON.stringify(filtered));
-          } catch {}
         }
       })
       .catch(() => {});
@@ -584,7 +603,7 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
       { name: 'Notepad', cmd: 'notepad', icon: <FileText size={16} color="#94a3b8" /> },
       { name: 'Calculator', cmd: 'calc', icon: <Calculator size={16} color="#fb923c" /> },
       { name: 'File Explorer', cmd: 'explorer', icon: <Folder size={16} color="#facc15" /> },
-      { name: 'Settings', cmd: 'nectar-settings', icon: <Settings size={16} color="#a78bfa" /> },
+      { name: 'Settings', cmd: 'nook-settings', icon: <Settings size={16} color="#a78bfa" /> },
       { name: 'Task Manager', cmd: 'taskmgr', icon: <AppWindow size={16} color="#38bdf8" /> },
     ],
     []
@@ -600,8 +619,8 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
     setAiMessages((prev) => [...prev, { role: 'user', text: p }]);
     setQuery('');
 
-    const defaultKey = import.meta.env.VITE_GEMINI_API_KEY || '';
-    const apiKey = localStorage.getItem('nook-gemini-api-key') || defaultKey;
+    // Each user brings their own key; never bundle one (VITE_* values ship in the JS).
+    const apiKey = localStorage.getItem('nook-gemini-api-key') || '';
     const model = localStorage.getItem('nook-gemini-model') || 'gemini-3.5-flash';
 
     // 1. Try Gemini API
@@ -610,10 +629,10 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 14000);
         const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({
               contents: [{ parts: [{ text: p }] }],
             }),
@@ -879,7 +898,7 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
         icon: <Lock size={16} color="#f87171" />,
         badge: 'System',
         action: () => {
-          invoke('open_file_path', { path: 'rundll32.exe user32.dll,LockWorkStation' }).catch(() => {});
+          invoke('system_power', { action: 'lock' }).catch(() => {});
           onBack();
         },
       });
@@ -889,12 +908,13 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
       list.push({
         id: 'sys-restart',
         type: 'command',
-        title: 'Restart Computer',
-        subtitle: 'Restart Windows immediately',
+        title: pendingPower === 'restart' ? 'Press Enter again to restart' : 'Restart Computer',
+        subtitle: pendingPower === 'restart' ? 'Save your work first. Esc to cancel.' : 'Restart Windows',
         icon: <RotateCcw size={16} color="#fbbf24" />,
         badge: 'System',
         action: () => {
-          invoke('open_file_path', { path: 'shutdown /r /t 0' }).catch(() => {});
+          if (pendingPower !== 'restart') { setPendingPower('restart'); return; }
+          invoke('system_power', { action: 'restart' }).catch(() => {});
           onBack();
         },
       });
@@ -904,12 +924,13 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
       list.push({
         id: 'sys-shutdown',
         type: 'command',
-        title: 'Shut Down Computer',
-        subtitle: 'Power down PC immediately',
+        title: pendingPower === 'shutdown' ? 'Press Enter again to shut down' : 'Shut Down Computer',
+        subtitle: pendingPower === 'shutdown' ? 'Save your work first. Esc to cancel.' : 'Power down the PC',
         icon: <Power size={16} color="#ef4444" />,
         badge: 'System',
         action: () => {
-          invoke('open_file_path', { path: 'shutdown /s /t 0' }).catch(() => {});
+          if (pendingPower !== 'shutdown') { setPendingPower('shutdown'); return; }
+          invoke('system_power', { action: 'shutdown' }).catch(() => {});
           onBack();
         },
       });
@@ -949,6 +970,7 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
     query,
     clipboardSnippet,
     clipboardHistory,
+    pendingPower,
     standardApps,
     installedApps,
     fileResults,
@@ -957,13 +979,23 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
     onBack,
   ]);
 
-  // Reset selected index when results change
+  // Reset selected index when the query changes (not when a confirm prompt
+  // re-renders the same results), and cancel any pending power confirmation.
   useEffect(() => {
     setSelectedIndex(0);
-  }, [results]);
+    setPendingPower(null);
+  }, [query]);
 
   // Keyboard navigation & controls
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      // Don't let the notch's window-level Escape handler close Spotlight too.
+      e.stopPropagation();
+      if (pendingPower) {
+        setPendingPower(null);
+        return;
+      }
+    }
     if (aiActive) {
       if (e.key === 'Escape') {
         setAiActive(false);
@@ -1002,7 +1034,7 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        padding: '8px 12px 8px',
+        padding: '10px 14px 10px',
         color: '#ffffff',
         userSelect: 'none',
         boxSizing: 'border-box',
@@ -1018,7 +1050,7 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
           alignItems: 'center',
           gap: '10px',
           width: '100%',
-          height: '36px',
+          height: '42px',
           padding: '0 12px',
           borderRadius: '12px',
           background: 'rgba(255, 255, 255, 0.08)',
@@ -1028,7 +1060,7 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
           flexShrink: 0,
         }}
       >
-        <Sparkles size={16} color="#a78bfa" />
+        <Sparkles size={18} color="#a78bfa" />
         <input
           ref={inputRef}
           type="text"
@@ -1038,14 +1070,14 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
             if (aiActive) setAiActive(false);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="Search apps, files, ask AI, convert units (50 usd to inr)..."
+          placeholder="Ask AI, launch app, search files, convert units (50 usd to inr), calculate..."
           style={{
             flex: 1,
             background: 'transparent',
             border: 'none',
             outline: 'none',
             color: '#ffffff',
-            fontSize: '12px',
+            fontSize: '13px',
             fontWeight: 500,
           }}
         />
@@ -1105,11 +1137,13 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
       {/* Main Content Area: AI Interactive Chat or Search Results */}
       <div
         ref={resultsContainerRef}
+        className="spotlight-scroll-container"
         style={{
           flex: 1,
+          minHeight: 0,
           width: '100%',
           overflowY: 'auto',
-          marginTop: '6px',
+          marginTop: '10px',
           display: 'flex',
           flexDirection: 'column',
           gap: '6px',
@@ -1206,6 +1240,7 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
               {/* Chat Messages Log */}
               <div
                 ref={aiChatScrollRef}
+                className="spotlight-scroll-container"
                 style={{
                   flex: 1,
                   overflowY: 'auto',
@@ -1329,8 +1364,8 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      padding: '5px 8px',
-                      borderRadius: '8px',
+                      padding: '7px 10px',
+                      borderRadius: '10px',
                       background: isSelected ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.03)',
                       border: isSelected ? '1px solid rgba(255, 255, 255, 0.2)' : '1px solid transparent',
                       cursor: 'pointer',
@@ -1340,9 +1375,9 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 0 }}>
                       <div
                         style={{
-                          width: '24px',
-                          height: '24px',
-                          borderRadius: '6px',
+                          width: '26px',
+                          height: '26px',
+                          borderRadius: '7px',
                           background: isSelected ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.07)',
                           display: 'flex',
                           alignItems: 'center',
@@ -1356,7 +1391,7 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
                       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
                         <span
                           style={{
-                            fontSize: '11.5px',
+                            fontSize: '12px',
                             fontWeight: 600,
                             color: '#ffffff',
                             overflow: 'hidden',
@@ -1368,7 +1403,7 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
                         </span>
                         <span
                           style={{
-                            fontSize: '9px',
+                            fontSize: '9.5px',
                             color: 'rgba(255, 255, 255, 0.5)',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
@@ -1398,7 +1433,7 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
                       ) : item.badge ? (
                         <span
                           style={{
-                            fontSize: '9px',
+                            fontSize: '9.5px',
                             fontWeight: 600,
                             padding: '1px 6px',
                             borderRadius: '5px',
@@ -1460,7 +1495,11 @@ export const SpotlightBar: React.FC<SpotlightProps> = ({ onBack }) => {
         }}
       >
         <span>
-          💡 Press <strong style={{ color: '#ffffff' }}>Alt + Space</strong> anytime to toggle Spotlight
+          {spotlightShortcut ? (
+            <>Press <strong style={{ color: '#ffffff' }}>{spotlightShortcut}</strong> anytime to open Spotlight</>
+          ) : (
+            <>Set a Spotlight shortcut in Settings › Notch</>
+          )}
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <span>

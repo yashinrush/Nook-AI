@@ -173,6 +173,7 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     UPDATE_BUSY.store(false, Ordering::SeqCst);
     if let Err(e) = &result {
         crate::diagnostics::log(&format!("update install failed: {e}"));
+        let _ = app.emit("auto-update-status", serde_json::json!({ "status": "error", "message": e }));
     }
     result
 }
@@ -252,7 +253,7 @@ async fn install_inner(app: &AppHandle) -> Result<(), String> {
 /// Startup entry point: always checks so the UI can show an update badge, and
 /// auto-installs only when the user enabled it and the release has aged.
 pub async fn run_startup_check(app: AppHandle) {
-    let auto_update = crate::utils::get_setting_str(&app, "nectar-auto-update").as_deref() == Some("true");
+    let auto_update = crate::utils::get_setting_str(&app, "nook-auto-update").as_deref() == Some("true");
 
     if auto_update {
         let _ = app.emit("auto-update-status", serde_json::json!({ "status": "checking" }));

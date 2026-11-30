@@ -32,3 +32,10 @@ dist-ssr
 *.exe
 
 
+
+# Local secrets: never commit, and never prefix real secrets with VITE_ (they ship in the bundle)
+.env
+.env.*
+
+# UI smoke test screenshots
+scripts/ui-smoke/out/

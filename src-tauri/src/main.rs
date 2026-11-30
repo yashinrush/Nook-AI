@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(dead_code)]
 
+mod clipboard;
+mod focus;
+mod hotkeys;
+mod sysmon;
 mod types;
 mod state;
 mod utils;
@@ -150,11 +154,8 @@ fn main() {
             close_window,
             end_task,
             quit_nook,
-            quit_nectar,
             restart_nook,
-            restart_nectar,
             uninstall_nook,
-            uninstall_nectar,
             get_diagnostics,
             open_log_folder,
             set_hitbox_logging,
@@ -179,9 +180,7 @@ fn main() {
             open_bluetooth_settings,
             open_airplane_mode_settings,
             set_brightness,
-            get_battery_saver_state,
             has_battery,
-            open_battery_saver_settings,
             get_system_accent_color,
             get_monitors,
             get_dock_mode_for_window,
@@ -196,7 +195,6 @@ fn main() {
             kill_process,
             export_settings,
             import_settings,
-            reset_settings,
             read_settings_from_path,
             write_settings_to_path,
             updater::check_for_updates,
@@ -237,17 +235,23 @@ fn main() {
             shelf_open,
             set_notch_visible,
             settings_file_readable,
-            quit_bloom,
-            restart_bloom
+            clipboard::clipboard_history,
+            clipboard::clipboard_copy,
+            clipboard::clipboard_set_pinned,
+            clipboard::clipboard_delete,
+            clipboard::clipboard_clear,
+            sysmon::system_stats,
+            focus::get_do_not_disturb,
+            focus::set_do_not_disturb,
+            focus::system_power,
         ])
         .setup(|app| {
             init_taskbar_marker(app.handle());
             // Crash-recovery: if a previous session was force-killed while the native
             // taskbar was hidden, restore it now. Runs before the frontend re-hides it
             // (init_dock fires after a delay), so the flag must be removed first.
-            if std::env::var_os("NOOK_RESTARTING").is_some() || std::env::var_os("NECTAR_RESTARTING").is_some() {
+            if std::env::var_os("NOOK_RESTARTING").is_some() {
                 std::env::remove_var("NOOK_RESTARTING");
-                std::env::remove_var("NECTAR_RESTARTING");
                 RELAUNCHED.store(true, Ordering::Relaxed);
             } else if taskbar_marker_exists() {
                 RELAUNCHED.store(true, Ordering::Relaxed);
@@ -255,6 +259,7 @@ fn main() {
                 NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
             }
 
+            crate::utils::migrate_settings_file(app.handle());
             crate::utils::init_settings_cache(app.handle());
 
             #[cfg(not(debug_assertions))]
@@ -270,26 +275,11 @@ fn main() {
                 });
             }
 
-            // Global Alt+Space hotkey to toggle AI Spotlight Bar
-            {
-                let app_handle = app.handle().clone();
-                std::thread::spawn(move || unsafe {
-                    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, HOT_KEY_MODIFIERS, VK_SPACE};
-                    use windows::Win32::UI::WindowsAndMessaging::{GetMessageA, MSG, WM_HOTKEY};
-                                        use tauri::Emitter;
-
-                    let mods = HOT_KEY_MODIFIERS(0x0001 | 0x4000);
-                    let res = RegisterHotKey(None, 7788, mods, VK_SPACE.0 as u32);
-                    if res.is_ok() {
-                        let mut msg = MSG::default();
-                        while GetMessageA(&mut msg, None, 0, 0).as_bool() {
-                            if msg.message == WM_HOTKEY && msg.wParam.0 == 7788 {
-                                let _ = app_handle.emit("toggle-spotlight", ());
-                            }
-                        }
-                    }
-                });
-            }
+            // Global hotkeys (Spotlight, clipboard history); configurable in Settings.
+            crate::hotkeys::start(app.handle().clone());
+            crate::clipboard::start(app.handle().clone());
+            // Undo a Do Not Disturb left on by a crash during a focus session.
+            crate::focus::restore(app.handle());
 
             crate::calendar_sync::start_background_sync(app.handle().clone());
 
@@ -432,7 +422,7 @@ fn main() {
                             }
                             if let Some(w) = ah.get_webview_window("settings") { let _ = w.destroy(); }
                             if let Some(w) = ah.get_webview_window("calendar") { let _ = w.destroy(); }
-                            std::env::set_var("NECTAR_RESTARTING", "1");
+                            std::env::set_var("NOOK_RESTARTING", "1");
                             close_single_instance_handles();
 
                             ah.restart();

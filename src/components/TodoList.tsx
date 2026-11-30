@@ -54,7 +54,7 @@ export const TodoList: React.FC<TodoListProps> = ({
 }) => {
   const [tasks, setTasks] = useState<TodoItem[]>(() => {
     try {
-      const saved = localStorage.getItem('nectar-todos');
+      const saved = localStorage.getItem('nook-todos');
       return saved ? JSON.parse(saved) : DEFAULT_TASKS;
     } catch {
       return DEFAULT_TASKS;
@@ -88,7 +88,7 @@ export const TodoList: React.FC<TodoListProps> = ({
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('nectar-todos', JSON.stringify(tasks));
+    localStorage.setItem('nook-todos', JSON.stringify(tasks));
   }, [tasks]);
 
   const toggleTask = useCallback((id: string) => {

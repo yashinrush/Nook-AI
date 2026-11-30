@@ -131,13 +131,13 @@ pub async fn start_install(
     let uninstall_exe = install_path.join("uninstall.exe");
 
     if let Some(dir) = crate::known_folders::start_menu_programs_dir(all_users) {
-        let lnk = dir.join("Nectar.lnk");
-        let _ = crate::shortcuts::create_shortcut(&lnk, &exe_path, "", &exe_path, "Nectar");
+        let lnk = dir.join("Nook.lnk");
+        let _ = crate::shortcuts::create_shortcut(&lnk, &exe_path, "", &exe_path, "Nook");
     }
     if desktop_shortcut {
         if let Some(dir) = crate::known_folders::desktop_dir(all_users) {
-            let lnk = dir.join("Nectar.lnk");
-            let _ = crate::shortcuts::create_shortcut(&lnk, &exe_path, "", &exe_path, "Nectar");
+            let lnk = dir.join("Nook.lnk");
+            let _ = crate::shortcuts::create_shortcut(&lnk, &exe_path, "", &exe_path, "Nook");
         }
     }
 
@@ -250,13 +250,13 @@ pub async fn start_uninstall(app: tauri::AppHandle) -> Result<(), String> {
     let mut shortcuts = Vec::new();
     for all_users in [false, true] {
         if let Some(dir) = crate::known_folders::start_menu_programs_dir(all_users) {
-            shortcuts.push(dir.join("Nectar.lnk"));
+            shortcuts.push(dir.join("Nook.lnk"));
         }
         if let Some(dir) = crate::known_folders::legacy_start_menu_dir(all_users) {
-            shortcuts.push(dir.join("Nectar.lnk"));
+            shortcuts.push(dir.join("Nook.lnk"));
         }
         if let Some(dir) = crate::known_folders::desktop_dir(all_users) {
-            shortcuts.push(dir.join("Nectar.lnk"));
+            shortcuts.push(dir.join("Nook.lnk"));
         }
     }
 

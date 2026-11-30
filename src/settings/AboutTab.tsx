@@ -19,7 +19,7 @@ interface AboutTabProps {
   handleResetSettings: () => void;
   uninstallStatus: string;
   uninstallError?: string;
-  handleUninstallNectar: () => void;
+  handleUninstallNook: () => void;
 }
 
 export function AboutTab({
@@ -38,7 +38,7 @@ export function AboutTab({
   handleResetSettings,
   uninstallStatus,
   uninstallError,
-  handleUninstallNectar,
+  handleUninstallNook,
 }: AboutTabProps) {
   const [diagStatus, setDiagStatus] = useState<"idle" | "working" | "copied" | "error">("idle");
   const [hitboxLogging, setHitboxLogging] = useState(false);
@@ -104,7 +104,7 @@ export function AboutTab({
       case "installing":
         return "Installing...";
       case "error":
-        return "No updates found";
+        return "Update check failed";
       default:
         return "Check for Updates";
     }
@@ -263,7 +263,7 @@ export function AboutTab({
           action
           divider={false}
           danger={uninstallStatus === "confirm" || uninstallStatus === "error"}
-          onClick={handleUninstallNectar}
+          onClick={handleUninstallNook}
         />
       </div>
 

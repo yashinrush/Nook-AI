@@ -1,3 +1,4 @@
+import "./legacyKeys"; // must stay first: renames pre-rebrand storage keys
 import { StrictMode, useState, useEffect, useRef, useCallback, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { motion, AnimatePresence } from "framer-motion";
@@ -557,16 +558,16 @@ function OverlayApp() {
   const [volume, setVolume] = useState(0.5);
   const [isMuted, setIsMuted] = useState(false);
   const [mixerExpanded, setMixerExpanded] = useState(false);
-  const [volumeOverlayEnabled, setVolumeOverlayEnabled] = useState(() => localStorage.getItem("nectar-volume-overlay-enabled") !== "false");
-  const [volumeEdgeEnabled, setVolumeEdgeEnabled] = useState(() => localStorage.getItem("nectar-volume-edge-enabled") !== "false");
+  const [volumeOverlayEnabled, setVolumeOverlayEnabled] = useState(() => localStorage.getItem("nook-volume-overlay-enabled") !== "false");
+  const [volumeEdgeEnabled, setVolumeEdgeEnabled] = useState(() => localStorage.getItem("nook-volume-edge-enabled") !== "false");
 
   // Brightness state
   const [brightness, setBrightness] = useState(50);
-  const [brightnessOverlayEnabled, setBrightnessOverlayEnabled] = useState(() => localStorage.getItem("nectar-brightness-overlay-enabled") !== "false");
-  const [brightnessEdgeEnabled, setBrightnessEdgeEnabled] = useState(() => localStorage.getItem("nectar-brightness-edge-enabled") !== "false");
+  const [brightnessOverlayEnabled, setBrightnessOverlayEnabled] = useState(() => localStorage.getItem("nook-brightness-overlay-enabled") !== "false");
+  const [brightnessEdgeEnabled, setBrightnessEdgeEnabled] = useState(() => localStorage.getItem("nook-brightness-edge-enabled") !== "false");
 
   // Shared state
-  const [scale, setScale] = useState(() => parseFloat(localStorage.getItem("nectar-scale") || "1.0"));
+  const [scale, setScale] = useState(() => parseFloat(localStorage.getItem("nook-scale") || "1.0"));
   const timeoutRef = useRef<any>(null);
   const hideWindowTimeoutRef = useRef<any>(null);
   const splashActiveRef = useRef(false);
@@ -590,14 +591,20 @@ function OverlayApp() {
   // Load scale from settings
   useEffect(() => {
     invoke("load_settings").then((settings: any) => {
-      if (settings && settings["nectar-scale"] !== undefined) {
-        setScale(parseFloat(settings["nectar-scale"]));
+      if (settings && settings["nook-scale"] !== undefined) {
+        setScale(parseFloat(settings["nook-scale"]));
       }
-      if (settings && settings["nectar-brightness-overlay-enabled"] !== undefined) {
-        setBrightnessOverlayEnabled(settings["nectar-brightness-overlay-enabled"] === "true");
+      if (settings && settings["nook-brightness-overlay-enabled"] !== undefined) {
+        setBrightnessOverlayEnabled(settings["nook-brightness-overlay-enabled"] === "true");
       }
-      if (settings && settings["nectar-volume-overlay-enabled"] !== undefined) {
-        setVolumeOverlayEnabled(settings["nectar-volume-overlay-enabled"] === "true");
+      if (settings && settings["nook-volume-overlay-enabled"] !== undefined) {
+        setVolumeOverlayEnabled(settings["nook-volume-overlay-enabled"] === "true");
+      }
+      if (settings && settings["nook-volume-edge-enabled"] !== undefined) {
+        setVolumeEdgeEnabled(String(settings["nook-volume-edge-enabled"]) !== "false");
+      }
+      if (settings && settings["nook-brightness-edge-enabled"] !== undefined) {
+        setBrightnessEdgeEnabled(String(settings["nook-brightness-edge-enabled"]) !== "false");
       }
     }).catch(console.error);
   }, []);
@@ -627,13 +634,13 @@ function OverlayApp() {
     setTimeout(() => onSplashCompleteRef.current(), 5500);
 
     showSplash();
-    getVersion().then((v) => localStorage.setItem("nectar-app-version", v)).catch(() => {});
+    getVersion().then((v) => localStorage.setItem("nook-app-version", v)).catch(() => {});
   }, []);
 
   const onSplashComplete = useCallback(() => {
     if (splashDoneRef.current) return;
     splashDoneRef.current = true;
-    localStorage.setItem("nectar-first-run", "done");
+    localStorage.setItem("nook-first-run", "done");
     setTimeout(() => {
       splashActiveRef.current = false;
       splashPlayingRef.current = false;
@@ -641,7 +648,7 @@ function OverlayApp() {
       invoke('set_splash_fullscreen', { fullscreen: false });
       const pending = pendingUpdateRef.current;
       pendingUpdateRef.current = null;
-      if (pending && pending.status !== 'done') applyUpdateStatusRef.current(pending);
+      if (pending && pending.status !== 'done' && pending.status !== 'error') applyUpdateStatusRef.current(pending);
     }, 300);
     emit('splash-done');
     [800, 2000, 4000].forEach((ms) => setTimeout(() => emit('splash-done'), ms));
@@ -705,7 +712,7 @@ function OverlayApp() {
           setMode('updating');
           invoke('set_splash_fullscreen', { fullscreen: true });
         }
-      } else if (status === 'done') {
+      } else if (status === 'done' || status === 'error') {
         updatingRef.current = false;
         splashActiveRef.current = false;
         setMode('idle');
@@ -740,11 +747,11 @@ function OverlayApp() {
 
   useSettingsSync(
     {
-      "nectar-volume-overlay-enabled": setVolumeOverlayEnabled,
-      "nectar-volume-edge-enabled": setVolumeEdgeEnabled,
-      "nectar-brightness-overlay-enabled": setBrightnessOverlayEnabled,
-      "nectar-brightness-edge-enabled": setBrightnessEdgeEnabled,
-      "nectar-scale": setScale,
+      "nook-volume-overlay-enabled": setVolumeOverlayEnabled,
+      "nook-volume-edge-enabled": setVolumeEdgeEnabled,
+      "nook-brightness-overlay-enabled": setBrightnessOverlayEnabled,
+      "nook-brightness-edge-enabled": setBrightnessEdgeEnabled,
+      "nook-scale": setScale,
     }
   );
 
@@ -858,7 +865,7 @@ function OverlayApp() {
             transition={{ duration: 0.3 }}
           >
             <motion.img
-              src="/nectar.png"
+              src="/nook.png"
               className="splash-logo"
               draggable={false}
               initial={{ scale: 0, opacity: 0, rotate: 0 }}

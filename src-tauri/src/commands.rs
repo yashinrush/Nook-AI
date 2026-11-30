@@ -34,9 +34,10 @@ pub async fn set_notch_hidden(window: Window, hidden: bool) {
 }
 
 #[tauri::command]
-pub fn set_notch_keyboard_focus(app: AppHandle, focused: bool) {
+pub fn set_notch_keyboard_focus(window: tauri::WebviewWindow, focused: bool) {
     crate::state::NOTCH_KEYBOARD_FOCUSED.store(focused, Ordering::SeqCst);
-    if let Some(win) = app.get_webview_window("main") {
+    // The calling notch window: "main", or "main-<monitor>" on other screens.
+    if let Some(win) = Some(window) {
         if let Ok(hwnd) = win.hwnd() {
             unsafe {
                 use windows::Win32::UI::WindowsAndMessaging::{
@@ -124,10 +125,10 @@ pub fn show_in_folder(path: String) {
 }
 
 #[tauri::command]
-pub fn open_file_path(path: String) {
-    let _ = std::process::Command::new("cmd")
-        .args(["/c", "start", "", &path])
-        .spawn();
+pub fn open_file_path(path: String) -> Result<(), String> {
+    // ShellExecute, not `cmd /c start`: cmd would run anything after a `&` in
+    // a (perfectly legal) file name like "a&calc&.txt".
+    crate::dock_extras::shell_execute(&path, None, "open")
 }
 
 
@@ -223,7 +224,7 @@ pub async fn init_dock(app: AppHandle, mode: String) {
     // The frontend already checks this, but settings.json may have a stale
     // value if the write didn't complete before restart. Reading here too
     // makes the dock reliably stay hidden regardless of frontend timing.
-    let enabled = get_setting_str(&app, "nectar-dock-enabled")
+    let enabled = get_setting_str(&app, "nook-dock-enabled")
         .unwrap_or_else(|| "true".to_string());
     if enabled != "true" {
         if let Some(dock_win) = app.get_webview_window("dock") {
@@ -320,10 +321,11 @@ pub async fn init_dock_window(app: &AppHandle, dock_win: tauri::WebviewWindow, m
 #[tauri::command]
 pub async fn toggle_dock(app: AppHandle, enable: bool) {
     if enable {
-        let saved_mode = crate::utils::get_setting_str(&app, "nectar-dock-mode")
+        let saved_mode = crate::utils::get_setting_str(&app, "nook-dock-mode")
             .unwrap_or_else(|| "smart".to_string());
+        // Save first: init_dock bails while the stored value is still "false".
+        let _ = save_setting(app.clone(), "nook-dock-enabled".into(), serde_json::Value::String("true".into()));
         init_dock(app.clone(), saved_mode).await;
-        let _ = save_setting(app.clone(), "nectar-dock-enabled".into(), serde_json::Value::String("true".into()));
     } else {
         if let Some(dock_win) = app.get_webview_window("dock") {
             let _ = dock_win.hide();
@@ -337,7 +339,7 @@ pub async fn toggle_dock(app: AppHandle, enable: bool) {
         }
         set_taskbar_visibility(true, true);
         NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
-        let _ = save_setting(app.clone(), "nectar-dock-enabled".into(), serde_json::Value::String("false".into()));
+        let _ = save_setting(app.clone(), "nook-dock-enabled".into(), serde_json::Value::String("false".into()));
 
         // Re-sync other appbars
         if let Some(main_win) = app.get_webview_window("main") {
@@ -350,7 +352,7 @@ pub async fn toggle_dock(app: AppHandle, enable: bool) {
 
 #[tauri::command]
 pub async fn sync_appbar(app: AppHandle) {
-    let dock_enabled = get_setting_str(&app, "nectar-dock-enabled")
+    let dock_enabled = get_setting_str(&app, "nook-dock-enabled")
         .unwrap_or_else(|| "true".to_string());
     for (label, win) in app.webview_windows() {
         if crate::state::is_notch_label(&label) {
@@ -374,7 +376,7 @@ pub async fn sync_appbar(app: AppHandle) {
 pub async fn change_dock_mode(app: AppHandle, mode: String) {
     // A disabled dock keeps the mode in settings (init_dock applies it on re-enable),
     // just don't show it now.
-    let enabled = get_setting_str(&app, "nectar-dock-enabled").unwrap_or_else(|| "true".to_string());
+    let enabled = get_setting_str(&app, "nook-dock-enabled").unwrap_or_else(|| "true".to_string());
     if enabled != "true" {
         return;
     }
@@ -506,8 +508,8 @@ pub async fn init_notch_window(app: &AppHandle, main_win: tauri::WebviewWindow, 
         let m_pos = monitor.position();
         let m_size = monitor.size();
         let scale = monitor.scale_factor();
-        let nectar_scale = crate::utils::get_nectar_scale(app);
-        let target_height = (420.0 * nectar_scale * scale) as u32;
+        let nook_scale = crate::utils::get_nook_scale(app);
+        let target_height = (420.0 * nook_scale * scale) as u32;
         let _ = main_win.set_position(tauri::PhysicalPosition::new(m_pos.x, m_pos.y));
         let _ = main_win.set_size(tauri::PhysicalSize::new(m_size.width, target_height));
     }
@@ -656,7 +658,7 @@ pub async fn open_app(app: AppHandle, app_name: String, args: Option<String>) {
         return;
     }
 
-    if app_name == "nectar-settings" {
+    if app_name == "nook-settings" {
         open_settings_window(app);
         return;
     }
@@ -837,8 +839,10 @@ fn launch_path(path: &str, args: Option<&str>) {
             if let Some(target) = matched_path {
                 launch_path(&target, args);
             } else {
-                let _ = std::process::Command::new("cmd")
-                    .args(["/c", "start", "", &final_path])
+                // explorer.exe resolves shell: and protocol targets without
+                // cmd's metacharacter parsing.
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(&final_path)
                     .spawn();
             }
         }
@@ -1529,7 +1533,7 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
     let cache_path = cache_dir.join("icons_cache.json");
     let cache_key = get_cache_key(&path, name.as_deref());
 
-    if path == "nectar-settings" {
+    if path == "nook-settings" {
         if let Some(icon) = app.default_window_icon() {
             if let Some(rgba) = image::RgbaImage::from_raw(icon.width(), icon.height(), icon.rgba().to_vec()) {
                 let mut out = Vec::new();
@@ -1861,7 +1865,7 @@ pub async fn load_pinned_apps(app: AppHandle) -> Vec<AppInfo> {
         AppInfo { name: "File Explorer".into(), path: "C:\\Windows\\explorer.exe".into(), icon: None, is_running: false, hwnd: None, executable: Some("explorer.exe".into()), all_hwnds: None, args: None },
         AppInfo { name: "Microsoft Edge".into(), path: "msedge".into(), icon: None, is_running: false, hwnd: None, executable: Some("msedge.exe".into()), all_hwnds: None, args: None },
         AppInfo { name: "Notepad".into(), path: "notepad.exe".into(), icon: None, is_running: false, hwnd: None, executable: Some("notepad.exe".into()), all_hwnds: None, args: None },
-        AppInfo { name: "Settings".into(), path: "nectar-settings".into(), icon: None, is_running: false, hwnd: None, executable: None, all_hwnds: None, args: None },
+        AppInfo { name: "Settings".into(), path: "nook-settings".into(), icon: None, is_running: false, hwnd: None, executable: None, all_hwnds: None, args: None },
     ]
 }
 
@@ -2540,6 +2544,7 @@ pub fn clear_volume_mixer_rect() {
 /// identically.
 pub fn restore_taskbar_and_exit(handle: &AppHandle) {
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
+    crate::focus::restore(handle);
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::SeqCst);
     for (_, w) in handle.webview_windows() {
         let _ = w.hide();
@@ -2571,15 +2576,10 @@ pub async fn quit_nook(handle: AppHandle) {
     restore_taskbar_and_exit(&handle);
 }
 
-#[tauri::command]
-pub async fn quit_nectar(handle: AppHandle) {
-    restore_taskbar_and_exit(&handle);
-}
-
 fn registered_uninstaller() -> Option<std::path::PathBuf> {
     use std::os::windows::process::CommandExt;
     for root in ["HKCU", "HKLM"] {
-        for app_name in ["Nook", "Nectar"] {
+        for app_name in ["Nook"] {
             let key = format!(r"{}\Software\Microsoft\Windows\CurrentVersion\Uninstall\{}", root, app_name);
             let Ok(out) = std::process::Command::new("reg")
                 .args(["query", &key, "/v", "UninstallString"])
@@ -2627,11 +2627,6 @@ pub async fn uninstall_nook(handle: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn uninstall_nectar(handle: AppHandle) -> Result<(), String> {
-    uninstall_nook(handle).await
-}
-
-#[tauri::command]
 pub async fn get_diagnostics(app: AppHandle) -> String {
     tauri::async_runtime::spawn_blocking(move || crate::diagnostics::build_report(&app))
         .await
@@ -2674,11 +2669,6 @@ pub async fn restart_nook(handle: AppHandle) {
     }
 }
 
-#[tauri::command]
-pub async fn restart_nectar(handle: AppHandle) {
-    restart_nook(handle).await;
-}
-
 /// Relaunches the process. Also used for webview crashes, reloading pages can't fix those.
 pub fn relaunch_nook(handle: &AppHandle) {
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
@@ -2686,13 +2676,8 @@ pub fn relaunch_nook(handle: &AppHandle) {
     if let Some(w) = handle.get_webview_window("dock") { if let Ok(hwnd) = w.hwnd() { unregister_appbar_native(hwnd); } }
     if let Some(w) = handle.get_webview_window("settings") { let _ = w.destroy(); }
     std::env::set_var("NOOK_RESTARTING", "1");
-    std::env::set_var("NECTAR_RESTARTING", "1");
     close_single_instance_handles();
     handle.restart();
-}
-
-pub fn relaunch_nectar(handle: &AppHandle) {
-    relaunch_nook(handle);
 }
 
 fn terminate_process(pid: u32) -> Result<(), bool> {
@@ -2823,8 +2808,8 @@ pub async fn close_window(hwnd: isize) {
 }
 
 fn re_register_appbars(app: &AppHandle, settings: &HashMap<String, serde_json::Value>) {
-    let notch_fixed = settings.get("nectar-notch-mode").map(|v| v.as_str() == Some("fixed")).unwrap_or(true);
-    let dock_fixed = settings.get("nectar-dock-mode").map(|v| v.as_str() == Some("fixed")).unwrap_or(false);
+    let notch_fixed = settings.get("nook-notch-mode").map(|v| v.as_str() == Some("fixed")).unwrap_or(true);
+    let dock_fixed = settings.get("nook-dock-mode").map(|v| v.as_str() == Some("fixed")).unwrap_or(false);
     for (label, win) in app.webview_windows() {
         if crate::state::is_notch_label(&label) && notch_fixed {
             crate::services::register_appbar(win);
@@ -2835,28 +2820,29 @@ fn re_register_appbars(app: &AppHandle, settings: &HashMap<String, serde_json::V
 }
 
 const MONITOR_TARGETING_KEYS: [&str; 5] = [
-    "nectar-dock-monitor-mode",
-    "nectar-dock-monitor-id",
-    "nectar-notch-monitor-mode",
-    "nectar-notch-monitor-id",
-    "nectar-dock-enabled",
+    "nook-dock-monitor-mode",
+    "nook-dock-monitor-id",
+    "nook-notch-monitor-mode",
+    "nook-notch-monitor-id",
+    "nook-dock-enabled",
 ];
 
 #[tauri::command]
 pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Result<(), String> {
     let path = app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json");
     if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
-    let mut settings = HashMap::new();
-    if let Ok(content) = std::fs::read_to_string(&path) { if let Ok(existing) = serde_json::from_str::<HashMap<String, serde_json::Value>>(&content) { settings = existing; } }
-    settings.insert(key.clone(), value);
-    let content = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, content).map_err(|e| e.to_string())?;
-
-    crate::utils::replace_settings_cache(settings.clone());
+    // Locked, atomic read-modify-write: several windows save at once, and an
+    // unreadable file must fail the save rather than be replaced by one key.
+    let key = crate::utils::current_setting_key(&key).unwrap_or(key);
+    let settings = crate::utils::save_setting_file(&path, key.clone(), value)?;
 
     let _ = app.emit("settings-changed", serde_json::json!({ "key": &key, "value": &settings[&key] }));
 
-    if key == "nectar-scale" {
+    if crate::hotkeys::is_hotkey_setting(&key) {
+        crate::hotkeys::reload();
+    }
+
+    if key == "nook-scale" {
         re_register_appbars(&app, &settings);
     }
 
@@ -2864,14 +2850,14 @@ pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Re
         let app_clone = app.clone();
         tauri::async_runtime::spawn(async move {
             crate::monitors::sync_monitor_windows(&app_clone);
-            let dock_enabled = crate::utils::get_setting_str(&app_clone, "nectar-dock-enabled")
+            let dock_enabled = crate::utils::get_setting_str(&app_clone, "nook-dock-enabled")
                 .map(|v| v == "true").unwrap_or(true);
             if dock_enabled {
-                let dock_mode = crate::utils::get_setting_str(&app_clone, "nectar-dock-mode")
+                let dock_mode = crate::utils::get_setting_str(&app_clone, "nook-dock-mode")
                     .unwrap_or_else(|| "smart".to_string());
                 change_dock_mode(app_clone.clone(), dock_mode).await;
             }
-            let notch_mode = crate::utils::get_setting_str(&app_clone, "nectar-notch-mode")
+            let notch_mode = crate::utils::get_setting_str(&app_clone, "nook-notch-mode")
                 .unwrap_or_else(|| "fixed".to_string());
             change_notch_mode(app_clone.clone(), notch_mode).await;
         });
@@ -2918,8 +2904,11 @@ pub fn load_settings(app: AppHandle) -> Result<HashMap<String, serde_json::Value
 
 #[tauri::command]
 pub fn reset_settings(app: AppHandle) -> Result<(), String> {
+    // Give notifications back before forgetting that a focus session muted them.
+    crate::focus::restore(&app);
     let path = app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json");
-    std::fs::write(&path, "{}").map_err(|e| e.to_string())?;
+    let _guard = crate::state::SETTINGS_FILE_LOCK.lock().map_err(|e| e.to_string())?;
+    crate::utils::write_settings_file(&path, &HashMap::new())?;
     crate::utils::replace_settings_cache(HashMap::new());
     Ok(())
 }
@@ -3199,23 +3188,6 @@ pub fn set_brightness(app: AppHandle, brightness: u32) {
 }
 
 #[tauri::command]
-pub async fn get_battery_saver_state() -> Result<bool, String> {
-    // Uses Windows Runtime PowerManager — no PowerShell required.
-    tauri::async_runtime::spawn_blocking(|| {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(
-                None, windows::Win32::System::Com::COINIT_MULTITHREADED,
-            );
-        }
-        use windows::System::Power::{EnergySaverStatus, PowerManager};
-        match PowerManager::EnergySaverStatus() {
-            Ok(status) => Ok(status == EnergySaverStatus::On),
-            Err(_) => Ok(false), // No battery / not supported on this device
-        }
-    }).await.map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
 pub async fn has_battery() -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(|| {
         unsafe {
@@ -3229,15 +3201,6 @@ pub async fn has_battery() -> Result<bool, String> {
             Err(_) => Ok(true), // Unknown — default to showing it rather than hiding a real battery
         }
     }).await.map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub fn open_battery_saver_settings() {
-    unsafe {
-        use windows::Win32::UI::Shell::ShellExecuteA;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let _ = ShellExecuteA(None, windows::core::PCSTR(c"open".as_ptr() as *const u8), windows::core::PCSTR(c"ms-settings:batterysaver".as_ptr() as *const u8), windows::core::PCSTR::null(), windows::core::PCSTR::null(), SW_SHOWNORMAL);
-    }
 }
 
 // --- System metrics for status widgets ---
@@ -3324,7 +3287,7 @@ const PROTECTED_PROCESS_NAMES: &[&str] = &[
     "smss.exe",
     "explorer.exe",
     "dwm.exe",
-    "nectar.exe",
+    "nook.exe",
 ];
 
 #[tauri::command]
@@ -3553,25 +3516,28 @@ pub fn write_settings_to_path(path: String, content: String) -> Result<(), Strin
 
 #[tauri::command]
 pub fn import_settings(app: AppHandle, settings: String) -> Result<(), String> {
-    let imported: HashMap<String, serde_json::Value> =
-        serde_json::from_str(&settings).map_err(|e| format!("Invalid JSON: {}", e))?;
+    let mut imported: HashMap<String, serde_json::Value> =
+        serde_json::from_str(settings.trim_start_matches('\u{feff}')).map_err(|e| format!("Invalid JSON: {}", e))?;
+    // Backups made before the rebrand use the old key prefixes.
+    crate::utils::migrate_legacy_keys(&mut imported);
 
     let path = app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
 
-    let content = serde_json::to_string_pretty(&imported).map_err(|e| e.to_string())?;
-    std::fs::write(&path, content).map_err(|e| e.to_string())?;
-
-    crate::utils::replace_settings_cache(imported.clone());
+    {
+        let _guard = crate::state::SETTINGS_FILE_LOCK.lock().map_err(|e| e.to_string())?;
+        crate::utils::write_settings_file(&path, &imported)?;
+        crate::utils::replace_settings_cache(imported.clone());
+    }
 
     // Broadcast changes for every imported key so all windows re-sync
     for (key, value) in &imported {
         let _ = app.emit("settings-changed", serde_json::json!({ "key": key, "value": value }));
     }
 
-    if imported.get("nectar-scale").is_some() {
+    if imported.get("nook-scale").is_some() {
         re_register_appbars(&app, &imported);
     }
 
@@ -3776,17 +3742,6 @@ pub fn settings_file_readable(app: tauri::AppHandle) -> bool {
         let path = dir.join("settings.json");
         path.exists() && crate::utils::read_settings_file(&path).is_ok()
     })
-}
-
-
-#[tauri::command]
-pub async fn quit_bloom(app: tauri::AppHandle) {
-    crate::commands::quit_nook(app).await;
-}
-
-#[tauri::command]
-pub async fn restart_bloom(app: tauri::AppHandle) {
-    crate::commands::restart_nook(app).await;
 }
 
 

@@ -46,7 +46,7 @@ export function useCaldav(): CaldavState {
   useEffect(() => {
     let alive = true;
     invoke<CaldavState>("caldav_get_cache")
-      .then((s) => alive && setState(s))
+      .then((s) => alive && s && setState(s))
       .catch(() => {});
     const unlisten = listen<CaldavState>("caldav-updated", (e) => setState(e.payload));
     return () => {

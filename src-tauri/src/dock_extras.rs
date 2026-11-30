@@ -364,23 +364,23 @@ fn recycle_bin_extra() -> DockExtra {
 #[tauri::command]
 pub async fn get_dock_extras(app: AppHandle) -> Vec<DockExtra> {
     let position =
-        get_setting_str(&app, "bloom-dock-extras-position").unwrap_or_else(|| "off".into());
+        get_setting_str(&app, "nook-dock-extras-position").unwrap_or_else(|| "off".into());
     if position != "left" && position != "right" {
         return Vec::new();
     }
-    let drives_enabled = get_setting_str(&app, "bloom-dock-extras-drives")
+    let drives_enabled = get_setting_str(&app, "nook-dock-extras-drives")
         .unwrap_or_else(|| "true".into())
         != "false";
-    let bin_enabled = get_setting_str(&app, "bloom-dock-extras-recycle-bin")
+    let bin_enabled = get_setting_str(&app, "nook-dock-extras-recycle-bin")
         .unwrap_or_else(|| "true".into())
         != "false";
     let hidden_drives = parse_hidden_drives(
-        &get_setting_str(&app, "bloom-dock-extras-hidden-drives").unwrap_or_default(),
+        &get_setting_str(&app, "nook-dock-extras-hidden-drives").unwrap_or_default(),
     );
     let folders =
-        get_setting_str(&app, "bloom-dock-extras-folders").unwrap_or_else(|| "downloads".into());
+        get_setting_str(&app, "nook-dock-extras-folders").unwrap_or_else(|| "downloads".into());
     let custom =
-        get_setting_str(&app, "bloom-dock-extras-custom-folders").unwrap_or_else(|| "[]".into());
+        get_setting_str(&app, "nook-dock-extras-custom-folders").unwrap_or_else(|| "[]".into());
 
     tauri::async_runtime::spawn_blocking(move || {
         use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
@@ -428,7 +428,7 @@ pub async fn get_dock_drives() -> Vec<DockExtra> {
     .unwrap_or_default()
 }
 
-fn shell_execute(file: &str, params: Option<&str>, verb: &str) -> Result<(), String> {
+pub(crate) fn shell_execute(file: &str, params: Option<&str>, verb: &str) -> Result<(), String> {
     use windows::Win32::UI::Shell::ShellExecuteW;
     let file_wide = to_wide(file);
     let verb_wide = to_wide(verb);

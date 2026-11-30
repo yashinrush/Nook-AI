@@ -29,8 +29,8 @@ fn find_primary_index(app: &AppHandle, monitors: &[Monitor]) -> usize {
 
 fn mode_and_id_keys(kind: WindowKind) -> (&'static str, &'static str) {
     match kind {
-        WindowKind::Dock => ("nectar-dock-monitor-mode", "nectar-dock-monitor-id"),
-        WindowKind::Notch => ("nectar-notch-monitor-mode", "nectar-notch-monitor-id"),
+        WindowKind::Dock => ("nook-dock-monitor-mode", "nook-dock-monitor-id"),
+        WindowKind::Notch => ("nook-notch-monitor-mode", "nook-notch-monitor-id"),
     }
 }
 
@@ -68,14 +68,14 @@ pub fn monitor_for_window_label(app: &AppHandle, kind: WindowKind, label: &str) 
 
 fn mode_setting_keys(kind: WindowKind) -> (&'static str, &'static str) {
     match kind {
-        WindowKind::Dock => ("nectar-dock-mode", "nectar-dock-mode-by-monitor"),
-        WindowKind::Notch => ("nectar-notch-mode", "nectar-notch-mode-by-monitor"),
+        WindowKind::Dock => ("nook-dock-mode", "nook-dock-mode-by-monitor"),
+        WindowKind::Notch => ("nook-notch-mode", "nook-notch-mode-by-monitor"),
     }
 }
 
 /// Resolves which mode (fixed/smart/peek) a specific dock or notch window
 /// should use. Per-monitor overrides live in a JSON map keyed by the same
-/// stable monitor id used elsewhere (`nectar-dock-mode-by-monitor` etc.);
+/// stable monitor id used elsewhere (`nook-dock-mode-by-monitor` etc.);
 /// a monitor without an entry falls back to the plain global mode setting.
 pub fn resolve_mode_for_label(app: &AppHandle, kind: WindowKind, label: &str) -> String {
     let (default_key, map_key) = mode_setting_keys(kind);
@@ -83,6 +83,12 @@ pub fn resolve_mode_for_label(app: &AppHandle, kind: WindowKind, label: &str) ->
     // Fresh installs: smart dock, fixed notch.
     let fallback = if matches!(kind, WindowKind::Dock) { "smart" } else { "fixed" };
     let default_mode = normalize(get_setting_str(app, default_key).unwrap_or_else(|| fallback.to_string()));
+
+    // Per-monitor overrides only apply while the window is shown on all monitors.
+    let (monitor_mode_key, _) = mode_and_id_keys(kind);
+    if MonitorMode::from_setting(get_setting_str(app, monitor_mode_key).as_deref()) != MonitorMode::All {
+        return default_mode;
+    }
 
     let Some(monitor) = monitor_for_window_label(app, kind, label) else { return default_mode };
     let Some(monitor_id) = monitor.name().cloned() else { return default_mode };
@@ -159,7 +165,7 @@ fn destroy_monitor_window(app: &AppHandle, label: &str) {
 
 fn sync_kind(app: &AppHandle, kind: WindowKind, monitors: &[Monitor]) {
     let desired = if kind == WindowKind::Dock {
-        let dock_enabled = get_setting_str(app, "nectar-dock-enabled").map(|v| v == "true").unwrap_or(true);
+        let dock_enabled = get_setting_str(app, "nook-dock-enabled").map(|v| v == "true").unwrap_or(true);
         if !dock_enabled { HashMap::new() } else { desired_extra_windows(app, kind, monitors) }
     } else {
         desired_extra_windows(app, kind, monitors)

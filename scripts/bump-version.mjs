@@ -47,13 +47,13 @@ function updatePackageLockJson(relativePath) {
 updateJson("package.json");
 updateJson("src-tauri/tauri.conf.json");
 updateCargoToml();
-updateCargoLock("src-tauri/Cargo.lock", "nectar");
+updateCargoLock("src-tauri/Cargo.lock", "nook");
 updatePackageLockJson("package-lock.json");
 
 updateJson("installer-app/package.json");
 updateJson("installer-app/src-tauri/tauri.conf.json");
 updateInstallerCargoToml();
-updateCargoLock("installer-app/src-tauri/Cargo.lock", "nectar-installer");
+updateCargoLock("installer-app/src-tauri/Cargo.lock", "nook-installer");
 updatePackageLockJson("installer-app/package-lock.json");
 
 console.log(`Bumped package.json, tauri.conf.json, Cargo.toml, Cargo.lock and package-lock.json (main app + installer-app) to ${version}`);

@@ -23,6 +23,12 @@ import { FileShelf } from "./components/FileShelf";
 import { WifiPanel } from "./components/WifiPanel";
 import { BluetoothPanel } from "./components/BluetoothPanel";
 import { SpotlightBar } from "./components/SpotlightBar";
+import { ClipboardPanel } from "./components/ClipboardPanel";
+import { NotesPanel } from "./components/NotesPanel";
+import { FocusPanel, FocusRing } from "./components/FocusPanel";
+import { SystemMonitor } from "./components/SystemMonitor";
+import { useFocusSession, formatClock } from "./hooks/useFocusSession";
+import { type NookMode, PANEL_MODES, OPTIONAL_PANELS, panelEnabled, carouselModes } from "./notchModes";
 import {
   Cpu,
   MemoryStick,
@@ -34,7 +40,46 @@ import {
   FolderDown,
   ChevronRight,
   Sparkles,
+  ClipboardList,
+  NotebookPen,
+  Target,
+  Activity,
 } from "lucide-react";
+
+
+/**
+ * Shared enter/exit for every notch panel. Content fades and un-blurs a beat
+ * after the notch starts resizing, so it never pops in at the wrong size; the
+ * outgoing panel leaves quickly so two panels never visibly overlap.
+ */
+const PANEL_MOTION = {
+  initial: { opacity: 0, y: 6, scale: 0.985, filter: 'blur(6px)' },
+  animate: { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' },
+  exit: { opacity: 0, scale: 0.985, filter: 'blur(4px)', transition: { duration: 0.12, ease: 'easeOut' } },
+  transition: {
+    opacity: { duration: 0.22, delay: 0.05, ease: 'easeOut' },
+    filter: { duration: 0.24, delay: 0.05, ease: 'easeOut' },
+    y: { type: 'spring', stiffness: 380, damping: 30 },
+    scale: { type: 'spring', stiffness: 380, damping: 30 },
+  },
+} as const;
+
+/** True if the wheel event should scroll something inside the notch rather than switch panels. */
+function scrollsInside(target: HTMLElement, root: Element | null, dx: number, dy: number): boolean {
+  const vertical = Math.abs(dy) >= Math.abs(dx);
+  const delta = vertical ? dy : dx;
+  for (let el: HTMLElement | null = target; el && el !== root; el = el.parentElement) {
+    const style = getComputedStyle(el);
+    const overflow = vertical ? style.overflowY : style.overflowX;
+    if (!/(auto|scroll)/.test(overflow)) continue;
+    const size = vertical ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth;
+    if (size <= 2) continue;
+    const pos = vertical ? el.scrollTop : el.scrollLeft;
+    if (delta > 0 ? pos < size - 1 : pos > 1) return true;
+  }
+  return false;
+}
+
 
 // Timer chime, synthesized with Web Audio so there's no asset. The context is made on the
 // Start click so autoplay lets it play when the timer ends.
@@ -321,8 +366,8 @@ function App() {
   const [time, setTime] = useState("");
   const [isHovered, setIsHovered] = useState(false);
   const [isReady, setIsReady] = useState(false);
-  const [scale, setScale] = useState(() => parseFloat(localStorage.getItem("nectar-scale") || "1.0"));
-  const [timeFormat24h, setTimeFormat24h] = useState(() => localStorage.getItem("nectar-time-format-24h") === "true");
+  const [scale, setScale] = useState(() => parseFloat(localStorage.getItem("nook-scale") || "1.0"));
+  const [timeFormat24h, setTimeFormat24h] = useState(() => localStorage.getItem("nook-time-format-24h") === "true");
 
 
   const [batteryLevel, setBatteryLevel] = useState(100);
@@ -330,7 +375,7 @@ function App() {
   const [hasBattery, setHasBattery] = useState(true);
   const [showPowerPulse, setShowPowerPulse] = useState(false);
   const [showLowBatteryPulse, setShowLowBatteryPulse] = useState(false);
-  const [lowBatteryThreshold, setLowBatteryThreshold] = useState(() => parseInt(localStorage.getItem("nectar-low-battery-threshold") || "20"));
+  const [lowBatteryThreshold, setLowBatteryThreshold] = useState(() => parseInt(localStorage.getItem("nook-low-battery-threshold") || "20"));
   const prevChargingRef = useRef<boolean | null>(null);
   const powerPulseTimeoutRef = useRef<any>(null);
   const lowBatteryPulseShownRef = useRef<boolean>(false);
@@ -345,7 +390,7 @@ function App() {
   }, []);
 
   const [notchMode, setNotchMode] = useState(() => {
-    const raw = localStorage.getItem("nectar-notch-mode") || "fixed";
+    const raw = localStorage.getItem("nook-notch-mode") || "fixed";
     if (raw === "auto-hide") return "smart";
     return raw;
   });
@@ -400,7 +445,6 @@ function App() {
   const wifiConnected = wifiStatus?.connected ?? false;
   const [bluetoothEnabled, setBluetoothEnabled] = useState(true);
   const [connectedBtDevice, setConnectedBtDevice] = useState<string | null>(null);
-  const [batterySaverEnabled, setBatterySaverEnabled] = useState(false);
   const [currentBrightness, setCurrentBrightness] = useState(50);
 
   // System metrics for status widgets
@@ -423,7 +467,7 @@ function App() {
 
   // Update state
   const [updateAvailable, setUpdateAvailable] = useState(false);
-  const [showUpdateIndicator, setShowUpdateIndicator] = useState(() => localStorage.getItem("nectar-show-update-indicator") !== "false");
+  const [showUpdateIndicator, setShowUpdateIndicator] = useState(() => localStorage.getItem("nook-show-update-indicator") !== "false");
   const [showUpdatePulse, setShowUpdatePulse] = useState(false);
 
   useEffect(() => {
@@ -458,6 +502,9 @@ function App() {
       disposed = true;
       unlisten?.();
       if (updatePulseTimerRef.current) clearTimeout(updatePulseTimerRef.current);
+      // The effect re-runs when notchMode changes; a cleared timer must not
+      // leave the "Update Available" pulse stuck on screen.
+      setShowUpdatePulse(false);
     };
   }, [windowLabel, notchMode, triggerEventPeek]);
 
@@ -467,18 +514,24 @@ function App() {
   const [startupAnimating, setStartupAnimating] = useState(false);
 
   const [dockMode, setDockMode] = useState(() => {
-    const raw = localStorage.getItem("nectar-dock-mode") || "smart";
+    const raw = localStorage.getItem("nook-dock-mode") || "smart";
     if (raw === "auto-hide") return "smart";
     return raw;
   });
   const [dndActive, setDndActive] = useState(false);
-  const [dockEnabled, setDockEnabled] = useState(() => localStorage.getItem("nectar-dock-enabled") !== "false");
+  useEffect(() => {
+    invoke<boolean>("get_do_not_disturb").then(setDndActive).catch(() => {});
+  }, []);
+  // Whether Spotlight should take keyboard focus as soon as it opens (hotkey /
+  // button) rather than waiting for a click (carousel scroll).
+  const [spotlightGrabFocus, setSpotlightGrabFocus] = useState(false);
+  const [dockEnabled, setDockEnabled] = useState(() => localStorage.getItem("nook-dock-enabled") !== "false");
   const [isNotchHovered, setIsNotchHovered] = useState(false);
 
   const [isEdgeHovered, setIsEdgeHovered] = useState(false);
   const [isOverlapped, setIsOverlapped] = useState(false);
   const [interactionState, setInteractionState] = useState<'active' | 'grace' | 'none'>('none');
-  const nectarRef = useRef<HTMLDivElement>(null);
+  const nookRef = useRef<HTMLDivElement>(null);
   const dockEnabledInitial = useRef(true);
   const dockModeInitial = useRef(true);
   const notchModeInitial = useRef(true);
@@ -515,8 +568,8 @@ function App() {
   useEffect(() => {
     let lastSent = "";
     const updateRect = () => {
-      if (nectarRef.current && isNotchWindow) {
-        const rect = nectarRef.current.getBoundingClientRect();
+      if (nookRef.current && isNotchWindow) {
+        const rect = nookRef.current.getBoundingClientRect();
         const next = {
           x: Math.round(rect.x),
           y: Math.round(rect.y),
@@ -533,7 +586,7 @@ function App() {
     updateRect();
     window.addEventListener('resize', updateRect);
     const observer = new ResizeObserver(updateRect);
-    if (nectarRef.current) observer.observe(nectarRef.current);
+    if (nookRef.current) observer.observe(nookRef.current);
 
     let rafId: number;
     const chaseStart = performance.now();
@@ -623,31 +676,31 @@ function App() {
   }, [windowLabel]);
 
   // Settings state
-  const [settingsWeatherEnabled, setSettingsWeatherEnabled] = useState(() => localStorage.getItem("nectar-weather-enabled") !== "false");
-  const [settingsCalendarEnabled, setSettingsCalendarEnabled] = useState(() => localStorage.getItem("nectar-calendar-enabled") !== "false");
+  const [settingsWeatherEnabled, setSettingsWeatherEnabled] = useState(() => localStorage.getItem("nook-weather-enabled") !== "false");
+  const [settingsCalendarEnabled, setSettingsCalendarEnabled] = useState(() => localStorage.getItem("nook-calendar-enabled") !== "false");
   const [settingsTimerEnabled, setSettingsTimerEnabled] = useState(
-    () => (localStorage.getItem("nectar-timer-enabled") ?? localStorage.getItem("nectar-calendar-enabled")) !== "false",
+    () => (localStorage.getItem("nook-timer-enabled") ?? localStorage.getItem("nook-calendar-enabled")) !== "false",
   );
   const [settingsTimerSoundEnabled, setSettingsTimerSoundEnabled] = useState(
-    () => localStorage.getItem("nectar-timer-sound-enabled") !== "false",
+    () => localStorage.getItem("nook-timer-sound-enabled") !== "false",
   );
   const [settingsStopwatchEnabled, setSettingsStopwatchEnabled] = useState(
-    () => (localStorage.getItem("nectar-stopwatch-enabled") ?? localStorage.getItem("nectar-calendar-enabled")) !== "false",
+    () => (localStorage.getItem("nook-stopwatch-enabled") ?? localStorage.getItem("nook-calendar-enabled")) !== "false",
   );
   const showClockColumn = settingsTimerEnabled || settingsStopwatchEnabled;
   const productivityEnabled = settingsCalendarEnabled || showClockColumn;
-  const [settingsMusicModeEnabled, setSettingsMusicModeEnabled] = useState(() => localStorage.getItem("nectar-music-mode-enabled") !== "false");
-  const [settingsMusicCompactNotch, setSettingsMusicCompactNotch] = useState(() => localStorage.getItem("nectar-music-compact-notch") !== "false");
-  const [settingsVisualizerEnabled, setSettingsVisualizerEnabled] = useState(() => localStorage.getItem("nectar-visualizer-enabled") !== "false");
-  const [settingsAlbumArtEnabled, setSettingsAlbumArtEnabled] = useState(() => localStorage.getItem("nectar-media-album-art-enabled") !== "false");
-  const [settingsAmbienceEnabled, setSettingsAmbienceEnabled] = useState(() => localStorage.getItem("nectar-media-ambience-enabled") !== "false");
-  const [settingsCompactGlowEnabled, setSettingsCompactGlowEnabled] = useState(() => localStorage.getItem("nectar-media-compact-glow-enabled") !== "false");
-  const [settingsCornersEnabled, setSettingsCornersEnabled] = useState(() => localStorage.getItem("nectar-corners-enabled") === "true");
-  const [mediaLayout, setMediaLayout] = useState<'classic' | 'compact'>(() => (localStorage.getItem("nectar-media-layout") as 'classic' | 'compact') || 'compact');
+  const [settingsMusicModeEnabled, setSettingsMusicModeEnabled] = useState(() => localStorage.getItem("nook-music-mode-enabled") !== "false");
+  const [settingsMusicCompactNotch, setSettingsMusicCompactNotch] = useState(() => localStorage.getItem("nook-music-compact-notch") !== "false");
+  const [settingsVisualizerEnabled, setSettingsVisualizerEnabled] = useState(() => localStorage.getItem("nook-visualizer-enabled") !== "false");
+  const [settingsAlbumArtEnabled, setSettingsAlbumArtEnabled] = useState(() => localStorage.getItem("nook-media-album-art-enabled") !== "false");
+  const [settingsAmbienceEnabled, setSettingsAmbienceEnabled] = useState(() => localStorage.getItem("nook-media-ambience-enabled") !== "false");
+  const [settingsCompactGlowEnabled, setSettingsCompactGlowEnabled] = useState(() => localStorage.getItem("nook-media-compact-glow-enabled") !== "false");
+  const [settingsCornersEnabled, setSettingsCornersEnabled] = useState(() => localStorage.getItem("nook-corners-enabled") === "true");
+  const [mediaLayout, setMediaLayout] = useState<'classic' | 'compact'>(() => (localStorage.getItem("nook-media-layout") as 'classic' | 'compact') || 'compact');
   const [compactVolumeExpanded, setCompactVolumeExpanded] = useState(false);
   const [compactLyricsOpen, setCompactLyricsOpen] = useState(false);
   const [classicLyricsOpen, setClassicLyricsOpen] = useState(false);
-  const [settingsMascotEyesEnabled, setSettingsMascotEyesEnabled] = useState(() => localStorage.getItem("nectar-mascot-eyes-enabled") === "true");
+  const [settingsMascotEyesEnabled, setSettingsMascotEyesEnabled] = useState(() => localStorage.getItem("nook-mascot-eyes-enabled") === "true");
 
   // Weather hook
   const { temperature, weatherCondition, weatherIcon: WeatherIcon, cityName, tempUnit } = useWeather(settingsWeatherEnabled);
@@ -673,41 +726,41 @@ function App() {
         return fallback;
       };
 
-      setSettingsWeatherEnabled(getVal("nectar-weather-enabled", "true") !== "false");
-      setSettingsCalendarEnabled(getVal("nectar-calendar-enabled", "true") !== "false");
-      setSettingsTimerEnabled((getVal("nectar-timer-enabled") ?? getVal("nectar-calendar-enabled", "true")) !== "false");
-      setSettingsTimerSoundEnabled(getVal("nectar-timer-sound-enabled", "true") !== "false");
-      setSettingsStopwatchEnabled((getVal("nectar-stopwatch-enabled") ?? getVal("nectar-calendar-enabled", "true")) !== "false");
-      setSettingsMusicModeEnabled(getVal("nectar-music-mode-enabled", "true") !== "false");
-      setSettingsMusicCompactNotch(getVal("nectar-music-compact-notch", "true") !== "false");
-      const viz = getVal("nectar-media-visualizer-enabled") ?? getVal("nectar-visualizer-enabled", "true");
+      setSettingsWeatherEnabled(getVal("nook-weather-enabled", "true") !== "false");
+      setSettingsCalendarEnabled(getVal("nook-calendar-enabled", "true") !== "false");
+      setSettingsTimerEnabled((getVal("nook-timer-enabled") ?? getVal("nook-calendar-enabled", "true")) !== "false");
+      setSettingsTimerSoundEnabled(getVal("nook-timer-sound-enabled", "true") !== "false");
+      setSettingsStopwatchEnabled((getVal("nook-stopwatch-enabled") ?? getVal("nook-calendar-enabled", "true")) !== "false");
+      setSettingsMusicModeEnabled(getVal("nook-music-mode-enabled", "true") !== "false");
+      setSettingsMusicCompactNotch(getVal("nook-music-compact-notch", "true") !== "false");
+      const viz = getVal("nook-media-visualizer-enabled") ?? getVal("nook-visualizer-enabled", "true");
       setSettingsVisualizerEnabled(viz !== "false");
-      setSettingsAlbumArtEnabled(getVal("nectar-media-album-art-enabled", "true") !== "false");
-      setSettingsAmbienceEnabled(getVal("nectar-media-ambience-enabled", "true") !== "false");
-      setSettingsCompactGlowEnabled(getVal("nectar-media-compact-glow-enabled", "true") !== "false");
-      setSettingsCornersEnabled(getVal("nectar-corners-enabled", "false") === "true");
-      setSettingsMascotEyesEnabled(getVal("nectar-mascot-eyes-enabled", "false") === "true");
-      setTimeFormat24h(getVal("nectar-time-format-24h") === "true");
+      setSettingsAlbumArtEnabled(getVal("nook-media-album-art-enabled", "true") !== "false");
+      setSettingsAmbienceEnabled(getVal("nook-media-ambience-enabled", "true") !== "false");
+      setSettingsCompactGlowEnabled(getVal("nook-media-compact-glow-enabled", "true") !== "false");
+      setSettingsCornersEnabled(getVal("nook-corners-enabled", "false") === "true");
+      setSettingsMascotEyesEnabled(getVal("nook-mascot-eyes-enabled", "false") === "true");
+      setTimeFormat24h(getVal("nook-time-format-24h") === "true");
 
-      const thresholdStr = getVal("nectar-low-battery-threshold", "20");
+      const thresholdStr = getVal("nook-low-battery-threshold", "20");
       if (thresholdStr) setLowBatteryThreshold(parseInt(thresholdStr as string));
 
       refreshNotchMode();
 
       if (windowLabel === 'main') {
-        const firstRun = localStorage.getItem("nectar-first-run") === null;
+        const firstRun = localStorage.getItem("nook-first-run") === null;
         if (firstRun) {
           import("@tauri-apps/plugin-autostart").then(({ enable, isEnabled }) => {
             isEnabled().then(enabled => {
               if (!enabled) enable().catch(() => { });
             });
           });
-          localStorage.setItem("nectar-first-run", "done");
+          localStorage.setItem("nook-first-run", "done");
         }
-        const rawDockMode = getVal("nectar-dock-mode", "smart") as string;
+        const rawDockMode = getVal("nook-dock-mode", "smart") as string;
         const dockMode = rawDockMode === "auto-hide" ? "smart" : rawDockMode;
         const syncWindows = async () => {
-          const dockEnabled = getVal("nectar-dock-enabled", "true") === "true";
+          const dockEnabled = getVal("nook-dock-enabled", "true") === "true";
           const resolvedNotchMode = await invoke<string>('get_notch_mode_for_window').catch(() => "fixed");
           await Promise.all([
             dockEnabled ? invoke("init_dock", { mode: dockMode }) : Promise.resolve(),
@@ -716,7 +769,7 @@ function App() {
           await invoke("sync_appbar");
         };
 
-        const dockEnabled = getVal("nectar-dock-enabled", "true") === "true";
+        const dockEnabled = getVal("nook-dock-enabled", "true") === "true";
         const runDockInit = () => {
           // 1. Snappy initial sync
           setTimeout(syncWindows, 400);
@@ -749,10 +802,10 @@ function App() {
         runDockInitAfterSplash();
       }
 
-      const scaleVal = getVal("nectar-scale");
+      const scaleVal = getVal("nook-scale");
       if (scaleVal !== null) setScale(parseFloat(scaleVal));
 
-      const widgetsVal = getVal("nectar-status-widgets");
+      const widgetsVal = getVal("nook-status-widgets");
       if (widgetsVal) {
         try {
           const parsed = JSON.parse(widgetsVal);
@@ -801,29 +854,29 @@ function App() {
   // Settings sync — consolidated dispatch for all settings events
   useSettingsSync(
     {
-      "nectar-weather-enabled": setSettingsWeatherEnabled,
-      "nectar-calendar-enabled": setSettingsCalendarEnabled,
-      "nectar-timer-enabled": setSettingsTimerEnabled,
-      "nectar-timer-sound-enabled": setSettingsTimerSoundEnabled,
-      "nectar-stopwatch-enabled": setSettingsStopwatchEnabled,
-      "nectar-music-mode-enabled": setSettingsMusicModeEnabled,
-      "nectar-music-compact-notch": setSettingsMusicCompactNotch,
-      "nectar-media-visualizer-enabled": setSettingsVisualizerEnabled,
-      "nectar-visualizer-enabled": setSettingsVisualizerEnabled,
-      "nectar-media-album-art-enabled": setSettingsAlbumArtEnabled,
-      "nectar-media-ambience-enabled": setSettingsAmbienceEnabled,
-      "nectar-media-compact-glow-enabled": setSettingsCompactGlowEnabled,
-      "nectar-media-layout": setMediaLayout,
-      "nectar-corners-enabled": setSettingsCornersEnabled,
-      "nectar-scale": setScale,
-      "nectar-low-battery-threshold": setLowBatteryThreshold,
-      "nectar-dock-enabled": setDockEnabled,
-      "nectar-dock-mode": setDockMode,
-      "nectar-notch-mode": refreshNotchMode,
-      "nectar-notch-mode-by-monitor": refreshNotchMode,
-      "nectar-notch-monitor-mode": refreshNotchMode,
-      "nectar-notch-monitor-id": refreshNotchMode,
-      "nectar-status-widgets": (value) => {
+      "nook-weather-enabled": setSettingsWeatherEnabled,
+      "nook-calendar-enabled": setSettingsCalendarEnabled,
+      "nook-timer-enabled": setSettingsTimerEnabled,
+      "nook-timer-sound-enabled": setSettingsTimerSoundEnabled,
+      "nook-stopwatch-enabled": setSettingsStopwatchEnabled,
+      "nook-music-mode-enabled": setSettingsMusicModeEnabled,
+      "nook-music-compact-notch": setSettingsMusicCompactNotch,
+      "nook-media-visualizer-enabled": setSettingsVisualizerEnabled,
+      "nook-visualizer-enabled": setSettingsVisualizerEnabled,
+      "nook-media-album-art-enabled": setSettingsAlbumArtEnabled,
+      "nook-media-ambience-enabled": setSettingsAmbienceEnabled,
+      "nook-media-compact-glow-enabled": setSettingsCompactGlowEnabled,
+      "nook-media-layout": setMediaLayout,
+      "nook-corners-enabled": setSettingsCornersEnabled,
+      "nook-scale": setScale,
+      "nook-low-battery-threshold": setLowBatteryThreshold,
+      "nook-dock-enabled": setDockEnabled,
+      "nook-dock-mode": setDockMode,
+      "nook-notch-mode": refreshNotchMode,
+      "nook-notch-mode-by-monitor": refreshNotchMode,
+      "nook-notch-monitor-mode": refreshNotchMode,
+      "nook-notch-monitor-id": refreshNotchMode,
+      "nook-status-widgets": (value) => {
         try {
           const parsed = JSON.parse(value);
           if (parsed && Array.isArray(parsed.left) && Array.isArray(parsed.right)) {
@@ -831,8 +884,8 @@ function App() {
           }
         } catch {}
       },
-      "nectar-show-update-indicator": (value) => setShowUpdateIndicator(String(value) === "true"),
-      "nectar-time-format-24h": setTimeFormat24h,
+      "nook-show-update-indicator": (value) => setShowUpdateIndicator(String(value) === "true"),
+      "nook-time-format-24h": setTimeFormat24h,
     },
     [windowLabel]
   );
@@ -842,7 +895,7 @@ function App() {
     if (windowLabel !== 'main') return;
     if (dockEnabledInitial.current) { dockEnabledInitial.current = false; return; }
     if (dockEnabled) {
-      invoke("init_dock", { mode: localStorage.getItem("nectar-dock-mode") || "smart" });
+      invoke("init_dock", { mode: localStorage.getItem("nook-dock-mode") || "smart" });
     } else {
       invoke("toggle_dock", { enable: false });
     }
@@ -864,12 +917,45 @@ function App() {
     invoke("change_notch_mode", { mode: notchMode });
   }, [notchMode, windowLabel]);
 
-  const [nectarMode, setNectarMode] = useState<'music' | 'calendar' | 'command-center' | 'status' | 'todo' | 'shelf' | 'wifi' | 'bluetooth' | 'spotlight'>('status');
+  const [nookMode, setNookMode] = useState<NookMode>('status');
+  const isPanelMode = PANEL_MODES.has(nookMode);
+  const focus = useFocusSession();
+  const [enabledPanels, setEnabledPanels] = useState(() => new Set<string>(OPTIONAL_PANELS.filter(panelEnabled)));
+  useSettingsSync(Object.fromEntries(OPTIONAL_PANELS.map(p => [`nook-panel-${p}-enabled`, (v: unknown) => {
+    setEnabledPanels(prev => {
+      const next = new Set(prev);
+      if (v === false || v === 'false') next.delete(p); else next.add(p);
+      return next;
+    });
+  }])));
   const notchPinnedRef = useRef(false);
   const setNotchPinned = useCallback((pinned: boolean) => {
     notchPinnedRef.current = pinned;
   }, []);
   const [isDraggingOverNotch, setIsDraggingOverNotch] = useState(false);
+
+  // Native OLE drop target (src-tauri/src/shelf.rs) for the primary notch: it
+  // reports real file paths. Enter opens the shelf; FileShelf handles the drop.
+  useEffect(() => {
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    const keep = (p: Promise<() => void>) => p.then((fn) => (disposed ? fn() : unlisteners.push(fn)));
+    keep(listen('shelf-drag-enter', () => {
+      setIsDraggingOverNotch(true);
+      setNookMode('shelf');
+      setIsHovered(true);
+    }));
+    keep(listen('shelf-drag-leave', () => setIsDraggingOverNotch(false)));
+    keep(listen('shelf-drag-drop', () => {
+      setIsDraggingOverNotch(false);
+      setNookMode('shelf');
+    }));
+    invoke('setup_shelf_drop').catch(() => {});
+    return () => {
+      disposed = true;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, []);
   const caldav = useCaldav();
 
   // Listen for file drag-and-drop globally to morph notch into Drop Zone
@@ -881,7 +967,7 @@ function App() {
       dragCounter++;
       if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
         setIsDraggingOverNotch(true);
-        setNectarMode('shelf');
+        setNookMode('shelf');
         setIsHovered(true);
       }
     };
@@ -930,11 +1016,17 @@ function App() {
   // Window height is now kept constant to prevent rendering layout lag and sharp corners
 
   const wheelAccumRef = useRef(0);
-  const wheelIdleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isWheelCooldownRef = useRef(false);
-  const WHEEL_STEP_THRESHOLD = 36;
-  const WHEEL_IDLE_RESET_MS = 140;
-  const WHEEL_COOLDOWN_MS = 180;
+  // A panel switch locks the wheel until the gesture ends (no events for
+  // GESTURE_IDLE_MS), so trackpad inertia can't skip past several panels.
+  // A long continuous spin still steps again after GESTURE_MAX_MS.
+  const wheelLockRef = useRef<{ started: number; idleUntil: number } | null>(null);
+  const WHEEL_STEP_THRESHOLD = 40;
+  const GESTURE_IDLE_MS = 170;
+  // Mouse wheels send big discrete steps; while one keeps spinning, step again
+  // at this pace. Trackpads (small deltas) only step again once the gesture,
+  // including its inertia, has fully stopped.
+  const WHEEL_REPEAT_MS = 380;
+  const lastWheelSwitchRef = useRef(0);
 
   const handleWheel = (e: React.WheelEvent) => {
     const target = e.target as HTMLElement;
@@ -953,57 +1045,25 @@ function App() {
       }
     }
 
+    // Scroll lists, notes, results, shelf cards… before switching panels.
+    // Shift+wheel scrolls sideways, as everywhere else in Windows.
+    const dx = e.shiftKey ? e.deltaY : e.deltaX;
+    const dy = e.shiftKey ? 0 : e.deltaY;
+    if (scrollsInside(target, e.currentTarget, dx, dy)) {
+      wheelAccumRef.current = 0;
+      return;
+    }
+
     // Scrolling inside Wi-Fi or Bluetooth subpanel returns to command-center
-    if (nectarMode === 'wifi' || nectarMode === 'bluetooth') {
+    if (nookMode === 'wifi' || nookMode === 'bluetooth') {
       const delta = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
       if (Math.abs(delta) >= 12) {
-        setNectarMode('command-center');
+        setNookMode('command-center');
         return;
       }
     }
 
-    // Check if user is scrolling inside an element that actually has scrollable content
-    const todoScroll = target.closest('.todo-tasks-scroll') as HTMLElement | null;
-    if (todoScroll && todoScroll.scrollHeight > todoScroll.clientHeight + 4) {
-      const isDown = e.deltaY > 0;
-      const canScrollDown = todoScroll.scrollTop < todoScroll.scrollHeight - todoScroll.clientHeight - 2;
-      const canScrollUp = todoScroll.scrollTop > 2;
-      if ((isDown && canScrollDown) || (!isDown && canScrollUp)) {
-        return; // Allow internal task scrolling
-      }
-    }
-
-    const shelfScroll = target.closest('.shelf-cards-scroll') as HTMLElement | null;
-    if (shelfScroll && shelfScroll.scrollWidth > shelfScroll.clientWidth + 4) {
-      const isRight = e.deltaX > 0 || (e.shiftKey && e.deltaY > 0);
-      const isLeft = e.deltaX < 0 || (e.shiftKey && e.deltaY < 0);
-      const canScrollRight = shelfScroll.scrollLeft < shelfScroll.scrollWidth - shelfScroll.clientWidth - 2;
-      const canScrollLeft = shelfScroll.scrollLeft > 2;
-      if ((isRight && canScrollRight) || (isLeft && canScrollLeft)) {
-        return; // Allow horizontal cards scrolling
-      }
-    }
-
-    const calScroll = target.closest('.cal-scroll') as HTMLElement | null;
-    if (calScroll && calScroll.scrollHeight > calScroll.clientHeight + 4) {
-      const isDown = e.deltaY > 0;
-      const canScrollDown = calScroll.scrollTop < calScroll.scrollHeight - calScroll.clientHeight - 2;
-      const canScrollUp = calScroll.scrollTop > 2;
-      if ((isDown && canScrollDown) || (!isDown && canScrollUp)) {
-        return; // Allow calendar list scrolling
-      }
-    }
-
-    const spotScroll = target.closest('.spotlight-scroll-container') as HTMLElement | null;
-    if (spotScroll && spotScroll.scrollHeight > spotScroll.clientHeight + 4) {
-      const isDown = e.deltaY > 0;
-      const canScrollDown = spotScroll.scrollTop < spotScroll.scrollHeight - spotScroll.clientHeight - 2;
-      const canScrollUp = spotScroll.scrollTop > 2;
-      if ((isDown && canScrollDown) || (!isDown && canScrollUp)) {
-        return;
-      }
-    }
-
+    // Areas that use the wheel themselves (calendar paging, timer dials, lyrics, quick panels).
     if (
       target.closest('.calendar-grid') ||
       target.closest('.timer-column') ||
@@ -1015,51 +1075,38 @@ function App() {
       return;
     }
 
-    if (isWheelCooldownRef.current) return;
-
     // Use dominant axis for smooth detection on both vertical mouse wheels and trackpads
     const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
     if (Math.abs(delta) < 2) return; // Ignore near-zero sensor noise
 
-    wheelAccumRef.current += delta;
-    if (wheelIdleTimeoutRef.current) clearTimeout(wheelIdleTimeoutRef.current);
-    wheelIdleTimeoutRef.current = setTimeout(() => {
+    const now = performance.now();
+    const lock = wheelLockRef.current;
+    if (lock) {
+      const discreteWheel = Math.abs(delta) >= 50;
+      const gestureOngoing = now < lock.idleUntil;
+      if (gestureOngoing && !(discreteWheel && now - lock.started >= WHEEL_REPEAT_MS)) {
+        lock.idleUntil = now + GESTURE_IDLE_MS; // same gesture (or its inertia) still going
+        return;
+      }
+      wheelLockRef.current = null;
       wheelAccumRef.current = 0;
-    }, WHEEL_IDLE_RESET_MS);
+    }
 
+    wheelAccumRef.current += delta;
     if (Math.abs(wheelAccumRef.current) < WHEEL_STEP_THRESHOLD) return;
     const direction = wheelAccumRef.current > 0 ? 1 : -1;
     wheelAccumRef.current = 0;
+    wheelLockRef.current = { started: now, idleUntil: now + GESTURE_IDLE_MS };
+    lastWheelSwitchRef.current = now;
 
-    // Quick cooldown prevents trackpad inertia from bouncing modes rapidly
-    isWheelCooldownRef.current = true;
-    setTimeout(() => {
-      isWheelCooldownRef.current = false;
-      wheelAccumRef.current = 0;
-    }, WHEEL_COOLDOWN_MS);
-
-    // Full carousel loop: Command Center <-> Status <-> Music <-> To-Do <-> File Shelf <-> Calendar
-    // Full carousel loop: Command Center <-> Status <-> Calendar <-> AI Spotlight <-> To-Do <-> File Shelf <-> Music
-    const modes: ('command-center' | 'spotlight' | 'status' | 'music' | 'todo' | 'shelf' | 'calendar')[] = [
-      'command-center',
-      'status',
-      'calendar',
-      'spotlight',
-      'todo',
-      'shelf',
-      'music'
-    ];
-
-
-
-
-    const availableModes = modes.filter(m => {
-      if (m === 'music' && (!settingsMusicModeEnabled || !mediaInfo.has_media)) return false;
-      if (m === 'calendar' && !productivityEnabled) return false;
-      return true;
+    // Order lives in notchModes.ts (CAROUSEL_ORDER); this only filters what's available.
+    const availableModes = carouselModes({
+      hasMusic: settingsMusicModeEnabled && mediaInfo.has_media,
+      hasCalendar: productivityEnabled,
+      enabledPanels,
     });
 
-    let currentIndex = (availableModes as string[]).indexOf(nectarMode);
+    let currentIndex = (availableModes as string[]).indexOf(nookMode);
     if (currentIndex === -1) {
       currentIndex = availableModes.indexOf('command-center');
       if (currentIndex === -1) currentIndex = 0;
@@ -1068,8 +1115,10 @@ function App() {
     const nextIndex = (currentIndex + direction + availableModes.length) % availableModes.length;
     const nextMode = availableModes[nextIndex];
     manualMusicRef.current = nextMode === 'music';
-    setNectarMode(nextMode);
-    invoke('set_notch_keyboard_focus', { focused: nextMode === 'spotlight' }).catch(() => {});
+    // Scrolling past Spotlight shouldn't steal the foreground; SpotlightBar
+    // takes keyboard focus on click and releases it when it unmounts.
+    setSpotlightGrabFocus(false);
+    setNookMode(nextMode);
   };
 
 
@@ -1088,6 +1137,7 @@ function App() {
   };
 
   const startTimerSeconds = (seconds: number) => {
+    if (!(seconds > 0)) return; // A 0:00 timer would "finish" instantly and chime.
     // Unlock audio on this click so the chime can play later.
     getTimerChimeCtx();
     setTimerSeconds(seconds);
@@ -1096,6 +1146,7 @@ function App() {
   };
 
   const toggleTimer = () => {
+    if (!isTimerRunning && timerSeconds <= 0) return;
     if (!isTimerRunning) getTimerChimeCtx();
     setIsTimerRunning(!isTimerRunning);
   };
@@ -1155,53 +1206,53 @@ function App() {
     }
 
     // Only auto-switch if music mode is enabled
-    if (settingsMusicModeEnabled && mediaInfo.has_media && isPlaying && nectarMode !== 'calendar' && (isNewTrackWhilePlaying || justStartedPlaying)) {
+    if (settingsMusicModeEnabled && mediaInfo.has_media && isPlaying && nookMode !== 'calendar' && (isNewTrackWhilePlaying || justStartedPlaying)) {
       // Switch if compact notch display is enabled OR we are hovered
       if (settingsMusicCompactNotch || isHovered) {
         manualMusicRef.current = false;
-        setNectarMode('music');
+        setNookMode('music');
       }
     }
 
     lastTrackRef.current = mediaInfo.title;
     lastPlayingRef.current = isPlaying;
-  }, [mediaInfo.has_media, isPlaying, mediaInfo.title, settingsMusicModeEnabled, settingsMusicCompactNotch, isHovered, nectarMode, notchMode, triggerEventPeek]);
+  }, [mediaInfo.has_media, isPlaying, mediaInfo.title, settingsMusicModeEnabled, settingsMusicCompactNotch, isHovered, nookMode, notchMode, triggerEventPeek]);
 
   // Auto-switch back from music if music stops for 5 seconds
   // Skip if user manually scrolled to music mode
   useEffect(() => {
     let timer: any;
-    if (!isPlaying && nectarMode === 'music' && !manualMusicRef.current) {
+    if (!isPlaying && nookMode === 'music' && !manualMusicRef.current) {
       timer = setTimeout(() => {
-        setNectarMode('status');
+        setNookMode('status');
       }, 5000);
     }
     return () => clearTimeout(timer);
-  }, [isPlaying, nectarMode]);
+  }, [isPlaying, nookMode]);
 
   useEffect(() => {
-    if (!productivityEnabled && nectarMode === 'calendar') {
-      setNectarMode('status');
+    if (!productivityEnabled && nookMode === 'calendar') {
+      setNookMode('status');
     }
-  }, [productivityEnabled, nectarMode]);
+  }, [productivityEnabled, nookMode]);
 
   useEffect(() => {
-    if (!settingsMusicModeEnabled && nectarMode === 'music') {
-      setNectarMode('status');
+    if (!settingsMusicModeEnabled && nookMode === 'music') {
+      setNookMode('status');
     }
-  }, [settingsMusicModeEnabled, nectarMode]);
+  }, [settingsMusicModeEnabled, nookMode]);
 
   useEffect(() => {
-    if (!settingsMusicCompactNotch && nectarMode === 'music' && !isHovered) {
-      setNectarMode('status');
+    if (!settingsMusicCompactNotch && nookMode === 'music' && !isHovered) {
+      setNookMode('status');
     }
-  }, [settingsMusicCompactNotch, nectarMode, isHovered]);
+  }, [settingsMusicCompactNotch, nookMode, isHovered]);
 
   useEffect(() => {
-    if (settingsMusicModeEnabled && settingsMusicCompactNotch && mediaInfo.has_media && isPlaying && nectarMode === 'status' && !isHovered) {
-      setNectarMode('music');
+    if (settingsMusicModeEnabled && settingsMusicCompactNotch && mediaInfo.has_media && isPlaying && nookMode === 'status' && !isHovered) {
+      setNookMode('music');
     }
-  }, [settingsMusicModeEnabled, settingsMusicCompactNotch, mediaInfo.has_media, isPlaying, nectarMode, isHovered]);
+  }, [settingsMusicModeEnabled, settingsMusicCompactNotch, mediaInfo.has_media, isPlaying, nookMode, isHovered]);
 
   // Update time
   useEffect(() => {
@@ -1221,7 +1272,7 @@ function App() {
 
     // Toggle compact timer view every 5 seconds if running
     let timerToggleInterval: any;
-    if ((isTimerRunning || stopwatch.running) && nectarMode !== 'calendar') {
+    if ((isTimerRunning || stopwatch.running) && nookMode !== 'calendar') {
       timerToggleInterval = setInterval(() => {
         setIsCompactTimerVisible(prev => !prev);
       }, 5000);
@@ -1233,36 +1284,33 @@ function App() {
       clearInterval(interval);
       if (timerToggleInterval) clearInterval(timerToggleInterval);
     };
-  }, [isTimerRunning, stopwatch.running, nectarMode, timeFormat24h]);
+  }, [isTimerRunning, stopwatch.running, nookMode, timeFormat24h]);
 
   // Battery API
   useEffect(() => {
     let battery: any = null;
-
-    const initBattery = async () => {
-      try {
-        battery = await (navigator as any).getBattery();
-
-        const updateBattery = () => {
-          setBatteryLevel(Math.round(battery.level * 100));
-          setIsCharging(battery.charging);
-        };
-
-        updateBattery();
-
-        battery.addEventListener("levelchange", updateBattery);
-        battery.addEventListener("chargingchange", updateBattery);
-
-        return () => {
-          battery.removeEventListener("levelchange", updateBattery);
-          battery.removeEventListener("chargingchange", updateBattery);
-        };
-      } catch (e) {
-        // Battery API not supported
-      }
+    let disposed = false;
+    const updateBattery = () => {
+      if (!battery || disposed) return;
+      setBatteryLevel(Math.round(battery.level * 100));
+      setIsCharging(battery.charging);
     };
 
-    initBattery();
+    (navigator as any).getBattery?.()
+      .then((b: any) => {
+        if (disposed) return;
+        battery = b;
+        updateBattery();
+        battery.addEventListener("levelchange", updateBattery);
+        battery.addEventListener("chargingchange", updateBattery);
+      })
+      .catch(() => { /* Battery API not supported */ });
+
+    return () => {
+      disposed = true;
+      battery?.removeEventListener("levelchange", updateBattery);
+      battery?.removeEventListener("chargingchange", updateBattery);
+    };
   }, []);
 
   // Listen for Volume Changes
@@ -1304,27 +1352,20 @@ function App() {
 
   // Keep Wi-Fi fresh while the command center is open (keyboard toggle, Windows quick settings).
   useEffect(() => {
-    if (nectarMode !== 'command-center') return;
+    if (nookMode !== 'command-center') return;
     void refreshWifiStatus();
     const interval = setInterval(() => void refreshWifiStatus(), 5000);
     return () => clearInterval(interval);
-  }, [nectarMode, refreshWifiStatus]);
+  }, [nookMode, refreshWifiStatus]);
 
   // Load bluetooth/volume/brightness state on mount
   useEffect(() => {
     void refreshBluetoothStatus();
-    invoke<boolean>("get_battery_saver_state").then(setBatterySaverEnabled).catch(() => { });
     invoke<boolean>("has_battery").then(setHasBattery).catch(() => { });
     invoke<{ volume: number; is_muted: boolean }>("get_volume_state")
       .then((state) => { setVolume(state.volume); setIsMuted(state.is_muted); })
       .catch(() => { });
     invoke<number>("get_brightness").then(setCurrentBrightness).catch(() => { });
-
-    // Poll battery saver state every 5s (since we can't listen for changes)
-    const interval = setInterval(() => {
-      invoke<boolean>("get_battery_saver_state").then(setBatterySaverEnabled).catch(() => { });
-    }, 5000);
-    return () => clearInterval(interval);
   }, []);
 
   // Poll system metrics for status widgets
@@ -1518,14 +1559,6 @@ function App() {
     }
   }, [bluetoothEnabled, refreshBluetoothStatus]);
 
-  // Battery Saver - opens settings (no public API to toggle without admin)
-  const openBatterySaverSettings = useCallback(async () => {
-    try {
-      await invoke("open_battery_saver_settings");
-    } catch (e) {
-      console.error("Failed to open Battery Saver settings:", e);
-    }
-  }, []);
 
 
   // Brightness change with throttling
@@ -1549,22 +1582,22 @@ function App() {
   const handleWifiRightClick = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setNectarMode("wifi");
+    setNookMode("wifi");
   }, []);
 
   const toggleDockModeSetting = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!dockEnabled) {
       setDockEnabled(true);
-      localStorage.setItem("nectar-dock-enabled", "true");
-      invoke("save_setting", { key: "nectar-dock-enabled", value: "true" }).catch(console.error);
+      localStorage.setItem("nook-dock-enabled", "true");
+      invoke("save_setting", { key: "nook-dock-enabled", value: "true" }).catch(console.error);
       invoke("toggle_dock", { enable: true }).catch(console.error);
       return;
     }
     const nextMode = dockMode === "fixed" ? "smart" : dockMode === "smart" ? "peek" : "fixed";
     setDockMode(nextMode);
-    localStorage.setItem("nectar-dock-mode", nextMode);
-    invoke("save_setting", { key: "nectar-dock-mode", value: nextMode }).catch(console.error);
+    localStorage.setItem("nook-dock-mode", nextMode);
+    invoke("save_setting", { key: "nook-dock-mode", value: nextMode }).catch(console.error);
     try {
       await invoke("change_dock_mode", { mode: nextMode });
     } catch (err) {
@@ -1587,7 +1620,7 @@ function App() {
   const handleBluetoothRightClick = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setNectarMode("bluetooth");
+    setNookMode("bluetooth");
   }, []);
 
 
@@ -1600,7 +1633,7 @@ function App() {
     }
     if (!productivityEnabled) return;
 
-    setNectarMode(prev => {
+    setNookMode(prev => {
       if (prev === 'calendar') {
         // Return to music mode if media is present and playing and music mode is enabled, otherwise status
         return (settingsMusicModeEnabled && mediaInfo.has_media && isPlaying) ? 'music' : 'status';
@@ -1641,7 +1674,7 @@ function App() {
             key="todo"
             onClick={(e) => {
               e.stopPropagation();
-              setNectarMode(prev => prev === 'todo' ? 'status' : 'todo');
+              setNookMode(prev => prev === 'todo' ? 'status' : 'todo');
             }}
             data-tooltip="To-Do List"
           >
@@ -1688,29 +1721,29 @@ function App() {
   };
 
   // Music mode shows when media info is present or when lyrics are pinned open
-  const isMusicMode = ((mediaInfo.has_media && nectarMode === 'music') || compactLyricsOpen) && settingsMusicModeEnabled;
+  const isMusicMode = ((mediaInfo.has_media && nookMode === 'music') || compactLyricsOpen) && settingsMusicModeEnabled;
 
   // Calculate width dynamically based on enabled features
   const getDynamicWidth = () => {
-    if (nectarMode === 'spotlight') return 430;
+    if (nookMode === 'spotlight') return 520;
     if (compactLyricsOpen) return 540;
     if (isCalendarMode) return settingsCalendarEnabled && showClockColumn ? 480 : settingsCalendarEnabled ? 310 : 270;
-    if (nectarMode === 'command-center' && isHovered) {
-      const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
-      return Math.max(350, Math.min(200 + totalWidgets * 65, 460));
-    }
-    if (nectarMode === 'status' && isHovered) {
+    // Wide enough for the full row of Command Center buttons.
+    if (nookMode === 'command-center' && isHovered) return 480;
+    if (nookMode === 'status' && isHovered) {
       const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
       return Math.min(200 + totalWidgets * 65, 460);
     }
-    if (nectarMode === 'shelf') return 390;
-    if (nectarMode === 'todo' || nectarMode === 'wifi' || nectarMode === 'bluetooth') return 480;
+    if (nookMode === 'todo' || nookMode === 'shelf' || nookMode === 'wifi' || nookMode === 'bluetooth') return 480;
+    if (nookMode === 'clipboard' || nookMode === 'notes' || nookMode === 'focus' || nookMode === 'system') return 480;
     if (isMusicMode && (isHovered || compactLyricsOpen)) {
       return mediaLayout === 'compact' ? 300 : 340;
     }
     if ((showPowerPulse || showLowBatteryPulse || showUpdatePulse) && !isHovered) return 200;
 
     let w = 140;
+    // Room for the focus ring + countdown beside the clock.
+    if (focus.session && !isMusicMode) w += 62;
     if (isMusicMode) {
       w = 140;
       if (settingsVisualizerEnabled && isPlaying) w += 30;
@@ -1728,14 +1761,17 @@ function App() {
     if (!isExpanded || isHidden) {
       return isImpacted ? 28.9 : 44.2;
     }
-    if (nectarMode === 'spotlight') return 255;
+    if (nookMode === 'spotlight') return 340;
     if (compactLyricsOpen) return 132;
-    if (nectarMode === 'calendar') return settingsCalendarEnabled ? (caldav.connected ? 350 : 310) : 262;
-    if (nectarMode === 'command-center') return isHovered ? 230 : 36;
-    if (nectarMode === 'status') return 36;
-    if (nectarMode === 'todo') return 310;
-    if (nectarMode === 'shelf') return 210;
-    if (nectarMode === 'wifi' || nectarMode === 'bluetooth') return 340;
+    if (nookMode === 'calendar') return settingsCalendarEnabled ? (caldav.connected ? 350 : 310) : 262;
+    if (nookMode === 'command-center') return isHovered ? 230 : 36;
+    if (nookMode === 'status') return 36;
+    if (nookMode === 'todo') return 310;
+    if (nookMode === 'shelf') return 255;
+    if (nookMode === 'clipboard' || nookMode === 'notes') return 310;
+    if (nookMode === 'focus') return 256;
+    if (nookMode === 'system') return 262;
+    if (nookMode === 'wifi' || nookMode === 'bluetooth') return 340;
     if (isMusicMode && isHovered) {
       const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
       let h = mediaLayout === 'compact' ? (hasProgressBar ? 132 : 116) : 120;
@@ -1747,7 +1783,36 @@ function App() {
     return 36;
   };
 
-  const isCalendarMode = nectarMode === 'calendar';
+  const isCalendarMode = nookMode === 'calendar';
+
+  // Closing the notch when the pointer leaves. Kept in a ref so deferred
+  // checks always use the current mode.
+  const collapseRef = useRef(() => {});
+  collapseRef.current = () => {
+    if (compactLyricsOpen || PANEL_MODES.has(nookMode) || notchPinnedRef.current) return;
+    setIsHovered(false);
+    const targetMode = mediaInfo.has_media && isPlaying && settingsMusicCompactNotch ? 'music' : 'status';
+    if (nookMode === 'music' || nookMode === 'command-center' || nookMode === 'calendar' || nookMode === 'status') {
+      setNookMode(targetMode);
+    }
+  };
+  const pendingCollapseRef = useRef<(() => void) | null>(null);
+  const deferCollapseUntilPointerMoves = () => {
+    if (pendingCollapseRef.current) return;
+    const check = () => {
+      cancel();
+      if (!nookRef.current?.matches(':hover')) collapseRef.current();
+    };
+    const timer = setTimeout(check, 2500);
+    const cancel = () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointermove', check);
+      pendingCollapseRef.current = null;
+    };
+    window.addEventListener('pointermove', check);
+    pendingCollapseRef.current = cancel;
+  };
+  useEffect(() => () => pendingCollapseRef.current?.(), []);
 
   // Close compact media player expansions when notch is unhovered or mode changes
   useEffect(() => {
@@ -1755,14 +1820,14 @@ function App() {
       setCompactVolumeExpanded(false);
     }
     setClassicLyricsOpen(false);
-  }, [isHovered, mediaLayout, nectarMode]);
+  }, [isHovered, mediaLayout, nookMode]);
 
   const handleCompactLyricsChange = useCallback((expanded: boolean) => {
     setCompactLyricsOpen(expanded);
     if (!expanded && !isNotchHovered) {
       setIsHovered(false);
       const targetMode = mediaInfo.has_media && isPlaying && settingsMusicCompactNotch ? 'music' : 'status';
-      setNectarMode(targetMode);
+      setNookMode(targetMode);
     }
   }, [isNotchHovered, mediaInfo.has_media, isPlaying, settingsMusicCompactNotch]);
 
@@ -1772,38 +1837,41 @@ function App() {
       if (e.key === 'Escape') {
         if (compactLyricsOpen) {
           handleCompactLyricsChange(false);
-        } else if (nectarMode === 'spotlight') {
-          setNectarMode('status');
-        } else if (nectarMode === 'wifi' || nectarMode === 'bluetooth') {
-          setNectarMode('command-center');
+        } else if (nookMode === 'spotlight') {
+          setNookMode('status');
+        } else if (nookMode === 'wifi' || nookMode === 'bluetooth') {
+          setNookMode('command-center');
         }
-      }
-      if (e.altKey && (e.code === 'Space' || e.key === ' ')) {
-        e.preventDefault();
-        setNectarMode(prev => prev === 'spotlight' ? 'status' : 'spotlight');
-        setIsHovered(true);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [compactLyricsOpen, nectarMode, handleCompactLyricsChange]);
+  }, [compactLyricsOpen, nookMode, handleCompactLyricsChange]);
 
+  // Global hotkeys (configurable in Settings > General).
   useEffect(() => {
-    let unlisten: any;
-    import('@tauri-apps/api/event').then(({ listen }) => {
-      listen('toggle-spotlight', () => {
-        setNectarMode(prev => {
-          const next = prev === 'spotlight' ? 'status' : 'spotlight';
-          invoke('set_notch_keyboard_focus', { focused: next === 'spotlight' }).catch(() => {});
-          return next;
-        });
-        setIsHovered(true);
-      }).then(fn => { unlisten = fn; });
-    }).catch(() => {});
-    return () => { if (unlisten) unlisten(); };
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    const toggle = (mode: 'spotlight' | 'clipboard') => {
+      setSpotlightGrabFocus(true);
+      setNookMode(prev => (prev === mode ? 'status' : mode));
+      setIsHovered(true);
+    };
+    for (const [event, mode] of [['toggle-spotlight', 'spotlight'], ['toggle-clipboard', 'clipboard']] as const) {
+      listen(event, () => toggle(mode)).then(fn => {
+        if (disposed) fn(); else unlisteners.push(fn);
+      });
+    }
+    return () => { disposed = true; unlisteners.forEach(fn => fn()); };
   }, []);
 
-  const activeMediaInfo: MediaInfo = (mediaInfo.has_media && mediaInfo.title) ? mediaInfo : {
+  // Media stopped: close the lyrics view instead of leaving it open on stale data.
+  useEffect(() => {
+    if (!mediaInfo.has_media && compactLyricsOpen) handleCompactLyricsChange(false);
+  }, [mediaInfo.has_media, compactLyricsOpen, handleCompactLyricsChange]);
+
+  // Placeholder track only for development previews; real builds never show made-up media.
+  const activeMediaInfo: MediaInfo = (mediaInfo.has_media && mediaInfo.title) || !import.meta.env.DEV ? mediaInfo : {
     title: mediaInfo.title || "Paper Sky",
     artist: mediaInfo.artist || "Lumen Coast - Summer Echoes",
     is_playing: isPlaying,
@@ -1837,8 +1905,9 @@ function App() {
 
       <div style={{ zoom: scale, width: '100%', display: 'flex', justifyContent: 'center' }}>
         <motion.div
-          ref={nectarRef}
-          className={`nectar ${isHovered || compactLyricsOpen ? 'expanded' : ''} ${isImpacted ? 'is-impacted' : ''}`}
+          ref={nookRef}
+          className={`nook ${isHovered || compactLyricsOpen ? 'expanded' : ''} ${isImpacted ? 'is-impacted' : ''}`}
+          data-mode={nookMode}
           onMouseEnter={() => setIsNotchHovered(true)}
         onMouseLeave={() => setIsNotchHovered(false)}
         onWheel={handleWheel}
@@ -1852,8 +1921,8 @@ function App() {
           scaleY: 1,
           borderTopLeftRadius: isImpacted ? 0 : 18,
           borderTopRightRadius: isImpacted ? 0 : 18,
-          borderBottomLeftRadius: (isCalendarMode || nectarMode === 'todo' || nectarMode === 'shelf' || nectarMode === 'wifi' || nectarMode === 'bluetooth' || nectarMode === 'command-center' || nectarMode === 'spotlight') ? 28 : 18,
-          borderBottomRightRadius: (isCalendarMode || nectarMode === 'todo' || nectarMode === 'shelf' || nectarMode === 'wifi' || nectarMode === 'bluetooth' || nectarMode === 'command-center' || nectarMode === 'spotlight') ? 28 : 18,
+          borderBottomLeftRadius: (isCalendarMode || isPanelMode || nookMode === 'command-center') ? 28 : 18,
+          borderBottomRightRadius: (isCalendarMode || isPanelMode || nookMode === 'command-center') ? 28 : 18,
           filter: "blur(0px)",
           pointerEvents: 'auto'
         }}
@@ -1861,20 +1930,22 @@ function App() {
           e.stopPropagation();
         }}
         onHoverStart={() => {
+          pendingCollapseRef.current?.();
           setIsHovered(true);
-          if (!compactLyricsOpen && nectarMode !== 'todo' && nectarMode !== 'shelf' && nectarMode !== 'calendar' && nectarMode !== 'command-center' && nectarMode !== 'wifi' && nectarMode !== 'bluetooth' && nectarMode !== 'spotlight') {
-            setNectarMode(mediaInfo.has_media && isPlaying ? 'music' : 'status');
+          if (!compactLyricsOpen && !isPanelMode && nookMode !== 'calendar' && nookMode !== 'command-center') {
+            setNookMode(mediaInfo.has_media && isPlaying ? 'music' : 'status');
           }
         }}
         onHoverEnd={() => {
-          if (compactLyricsOpen || nectarMode === 'todo' || nectarMode === 'shelf' || nectarMode === 'wifi' || nectarMode === 'bluetooth' || nectarMode === 'spotlight' || notchPinnedRef.current) return;
-          setIsHovered(false);
-          const targetMode = mediaInfo.has_media && isPlaying && settingsMusicCompactNotch ? 'music' : 'status';
-          if (nectarMode === 'music') {
-            setNectarMode(targetMode);
-          } else if (nectarMode === 'command-center' || nectarMode === 'calendar' || nectarMode === 'status') {
-            setNectarMode(targetMode);
+          if (compactLyricsOpen || isPanelMode || notchPinnedRef.current) return;
+          // Scrolling to a smaller panel can shrink the notch out from under a
+          // pointer that never moved. Wait until the pointer actually moves (or
+          // a short timeout passes) before deciding the user really left.
+          if (performance.now() - lastWheelSwitchRef.current < 900) {
+            deferCollapseUntilPointerMoves();
+            return;
           }
+          collapseRef.current();
         }}
         style={{ originY: 0 }}
         transition={{
@@ -1917,7 +1988,7 @@ function App() {
         <AnimatePresence mode="wait">
           {isExpanded && (
             <motion.div
-              key="nectar-content"
+              key="nook-content"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -1956,7 +2027,7 @@ function App() {
                         onAnimateNext={animateNext}
                         onLayoutChange={(layout) => {
                           setMediaLayout(layout);
-                          localStorage.setItem("nectar-media-layout", layout);
+                          localStorage.setItem("nook-media-layout", layout);
                           window.dispatchEvent(new CustomEvent("settings-changed", { detail: { key: "media-layout", value: layout } }));
                         }}
                       />
@@ -1970,7 +2041,7 @@ function App() {
                           onClick={(e) => {
                             e.stopPropagation();
                             setMediaLayout('compact');
-                            localStorage.setItem("nectar-media-layout", "compact");
+                            localStorage.setItem("nook-media-layout", "compact");
                             window.dispatchEvent(new CustomEvent("settings-changed", { detail: { key: "media-layout", value: "compact" } }));
                           }}
                           style={{ cursor: 'pointer' }}
@@ -2196,6 +2267,18 @@ function App() {
                                     <UpdateActivity />
                                   </motion.div>
                                 </AnimatePresence>
+                              ) : focus.session && !isMusicMode && !isHovered ? (
+                                <motion.div
+                                  key="focus-pill"
+                                  className="nk-focus-pill"
+                                  initial={{ scale: 0.8, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  onClick={(e) => { e.stopPropagation(); setNookMode('focus'); setIsHovered(true); }}
+                                  title={focus.paused ? 'Focus paused' : 'Focus session'}
+                                >
+                                  <FocusRing progress={focus.progress} size={16} stroke={2.5} />
+                                  <span style={{ opacity: focus.paused ? 0.55 : 1 }}>{formatClock(focus.remainingMs)}</span>
+                                </motion.div>
                               ) : isMusicMode && settingsVisualizerEnabled ? (
                                 <AnimatePresence>
                                   {settingsVisualizerEnabled && (
@@ -2354,14 +2437,11 @@ function App() {
 
               {/* Command Center Panel */}
               <AnimatePresence>
-                {nectarMode === 'command-center' && (
+                {nookMode === 'command-center' && (
                   <motion.div
                     className="command-center-content-minimal"
                     onClick={e => e.stopPropagation()}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
-                    transition={{ type: "spring", stiffness: 400, damping: 30 }}
+                    {...PANEL_MOTION}
                   >
                     {/* Pills Grid */}
                     <div className="cc-pills-grid">
@@ -2384,7 +2464,7 @@ function App() {
                           title="Wi-Fi networks"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setNectarMode("wifi");
+                            setNookMode("wifi");
                           }}
                         >
                           <ChevronRight size={14} />
@@ -2425,7 +2505,7 @@ function App() {
                           title="Bluetooth devices"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setNectarMode("bluetooth");
+                            setNookMode("bluetooth");
                           }}
                         >
                           <ChevronRight size={14} />
@@ -2451,8 +2531,13 @@ function App() {
                     <div className="cc-circular-actions-row">
                       <button
                         className={`cc-circular-btn ${dndActive ? 'active' : ''}`}
-                        onClick={(e) => { e.stopPropagation(); setDndActive(prev => !prev); }}
-                        title="Do Not Disturb"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const next = !dndActive;
+                          setDndActive(next);
+                          invoke("set_do_not_disturb", { enabled: next }).catch(() => setDndActive(!next));
+                        }}
+                        title="Do Not Disturb (hides notification banners)"
                       >
                         <MoonIcon />
                       </button>
@@ -2460,9 +2545,8 @@ function App() {
                         className="cc-circular-btn"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setNectarMode('spotlight');
+                          setNookMode('spotlight');
                           setIsHovered(true);
-                          invoke('set_notch_keyboard_focus', { focused: true }).catch(() => {});
                         }}
                         title="AI Spotlight Bar (Alt + Space)"
                       >
@@ -2474,8 +2558,8 @@ function App() {
                           e.stopPropagation();
                           const nextVal = !dockEnabled;
                           setDockEnabled(nextVal);
-                          localStorage.setItem("nectar-dock-enabled", String(nextVal));
-                          invoke("save_setting", { key: "nectar-dock-enabled", value: String(nextVal) }).catch(() => {});
+                          localStorage.setItem("nook-dock-enabled", String(nextVal));
+                          invoke("save_setting", { key: "nook-dock-enabled", value: String(nextVal) }).catch(() => {});
                           invoke("toggle_dock", { enable: nextVal }).catch(() => {});
                         }}
                         onContextMenu={(e) => {
@@ -2489,53 +2573,77 @@ function App() {
                       </button>
                       <button
                         className="cc-circular-btn"
-                        onClick={(e) => { e.stopPropagation(); invoke("open_notification_center"); }}
-                      >
-                        <BellIcon />
-                      </button>
-                      <button
-                        className="cc-circular-btn"
                         onClick={(e) => { e.stopPropagation(); openSettingsWindow(); }}
+                        title="Settings"
                       >
                         <SettingsIcon />
                       </button>
                       <button
                         className="cc-circular-btn"
-                        onClick={(e) => { e.stopPropagation(); setNectarMode('todo'); }}
+                        onClick={(e) => { e.stopPropagation(); setNookMode('todo'); }}
                         title="To-Do List"
                       >
                         <CheckSquare size={14} />
                       </button>
                       <button
                         className="cc-circular-btn"
-                        onClick={(e) => { e.stopPropagation(); setNectarMode('shelf'); }}
+                        onClick={(e) => { e.stopPropagation(); setNookMode('shelf'); }}
                         title="Drop Zone & File Shelf"
                       >
                         <FolderDown size={14} color="#34d399" />
                       </button>
+                      {enabledPanels.has('focus') && (
+                        <button
+                          className={`cc-circular-btn ${focus.session ? 'active' : ''}`}
+                          onClick={(e) => { e.stopPropagation(); setNookMode('focus'); }}
+                          title="Focus"
+                        >
+                          <Target size={14} color="var(--nook-ember, #ff8a3d)" />
+                        </button>
+                      )}
+                      {enabledPanels.has('clipboard') && (
+                        <button
+                          className="cc-circular-btn"
+                          onClick={(e) => { e.stopPropagation(); setNookMode('clipboard'); }}
+                          title="Clipboard history"
+                        >
+                          <ClipboardList size={14} />
+                        </button>
+                      )}
+                      {enabledPanels.has('notes') && (
+                        <button
+                          className="cc-circular-btn"
+                          onClick={(e) => { e.stopPropagation(); setNookMode('notes'); }}
+                          title="Quick notes"
+                        >
+                          <NotebookPen size={14} />
+                        </button>
+                      )}
+                      {enabledPanels.has('system') && (
+                        <button
+                          className="cc-circular-btn"
+                          onClick={(e) => { e.stopPropagation(); setNookMode('system'); }}
+                          title="System monitor"
+                        >
+                          <Activity size={14} />
+                        </button>
+                      )}
                       <button
                         className={`cc-circular-btn ${settingsMascotEyesEnabled ? 'active' : ''}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           const nextVal = !settingsMascotEyesEnabled;
                           setSettingsMascotEyesEnabled(nextVal);
-                          localStorage.setItem("nectar-mascot-eyes-enabled", String(nextVal));
-                          invoke("save_setting", { key: "nectar-mascot-eyes-enabled", value: String(nextVal) }).catch(() => {});
+                          localStorage.setItem("nook-mascot-eyes-enabled", String(nextVal));
+                          invoke("save_setting", { key: "nook-mascot-eyes-enabled", value: String(nextVal) }).catch(() => {});
                         }}
                         title="Toggle Mascot Eyes"
                       >
                         <Eye size={14} />
                       </button>
                       <button
-                        className={`cc-circular-btn ${batterySaverEnabled ? 'active' : ''}`}
-                        onClick={(e) => { e.stopPropagation(); openBatterySaverSettings(); }}
-                        title="Battery Saver Settings"
-                      >
-                        <BatterySaverIcon />
-                      </button>
-                      <button
                         className="cc-circular-btn"
-                        onClick={(e) => { e.stopPropagation(); invoke("restart_nectar"); }}
+                        onClick={(e) => { e.stopPropagation(); invoke("restart_nook"); }}
                         title="Restart Nook"
                       >
                         <ReloadIcon />
@@ -2600,10 +2708,7 @@ function App() {
                   <motion.div
                     className="calendar-timer-content split-view"
                     onClick={e => e.stopPropagation()} /* Block mode switches when clicking inside */
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
-                    transition={{ type: "spring", stiffness: 400, damping: 30 }}
+                    {...PANEL_MOTION}
                   >
                     {settingsCalendarEnabled && (
                       <div className="calendar-column">
@@ -2631,35 +2736,27 @@ function App() {
 
               {/* To-Do List Mode (matching img 2) */}
               <AnimatePresence>
-                {nectarMode === 'todo' && (
+                {nookMode === 'todo' && (
                   <motion.div
                     className="todo-drawer-expanded"
                     onClick={(e) => e.stopPropagation()}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
-                    transition={{ type: "spring", stiffness: 400, damping: 30 }}
-                    style={{ width: '100%', height: '100%' }}
+                    {...PANEL_MOTION}
                   >
-                    <TodoList onBack={() => setNectarMode('status')} timeString={time} />
+                    <TodoList onBack={() => setNookMode('status')} timeString={time} />
                   </motion.div>
                 )}
               </AnimatePresence>
 
               {/* Drop Zone & File Shelf Mode */}
               <AnimatePresence>
-                {nectarMode === 'shelf' && (
+                {nookMode === 'shelf' && (
                   <motion.div
                     className="shelf-drawer-expanded"
                     onClick={(e) => e.stopPropagation()}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
-                    transition={{ type: "spring", stiffness: 400, damping: 30 }}
-                    style={{ width: '100%', height: '100%' }}
+                    {...PANEL_MOTION}
                   >
                     <FileShelf
-                      onBack={() => setNectarMode('status')}
+                      onBack={() => setNookMode('status')}
                       isDraggingExternal={isDraggingOverNotch}
                       onDropComplete={() => setIsDraggingOverNotch(false)}
                     />
@@ -2669,37 +2766,78 @@ function App() {
 
               {/* AI Spotlight Bar Mode */}
               <AnimatePresence>
-                {nectarMode === 'spotlight' && (
+                {nookMode === 'spotlight' && (
                   <motion.div
                     className="spotlight-drawer-expanded"
                     onClick={(e) => e.stopPropagation()}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
-                    transition={{ type: "spring", stiffness: 400, damping: 30 }}
-                    style={{ width: '100%', height: '100%' }}
+                    {...PANEL_MOTION}
                   >
-                    <SpotlightBar onBack={() => setNectarMode('status')} />
+                    <SpotlightBar grabFocus={spotlightGrabFocus} onBack={() => setNookMode('status')} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Nook panels: clipboard history, quick notes, focus, system monitor */}
+              <AnimatePresence>
+                {nookMode === 'clipboard' && (
+                  <motion.div
+                    className="nk-drawer-expanded"
+                    onClick={(e) => e.stopPropagation()}
+                    {...PANEL_MOTION}
+                  >
+                    <ClipboardPanel autoFocus={spotlightGrabFocus} onBack={() => setNookMode('status')} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <AnimatePresence>
+                {nookMode === 'notes' && (
+                  <motion.div
+                    className="nk-drawer-expanded"
+                    onClick={(e) => e.stopPropagation()}
+                    {...PANEL_MOTION}
+                  >
+                    <NotesPanel onBack={() => setNookMode('status')} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <AnimatePresence>
+                {nookMode === 'focus' && (
+                  <motion.div
+                    className="nk-drawer-expanded"
+                    onClick={(e) => e.stopPropagation()}
+                    {...PANEL_MOTION}
+                  >
+                    <FocusPanel focus={focus} onBack={() => setNookMode('status')} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <AnimatePresence>
+                {nookMode === 'system' && (
+                  <motion.div
+                    className="nk-drawer-expanded"
+                    onClick={(e) => e.stopPropagation()}
+                    {...PANEL_MOTION}
+                  >
+                    <SystemMonitor onBack={() => setNookMode('status')} />
                   </motion.div>
                 )}
               </AnimatePresence>
 
               {/* Wi-Fi Networks Panel */}
               <AnimatePresence>
-                {nectarMode === 'wifi' && (
+                {nookMode === 'wifi' && (
                   <motion.div
                     className="wifi-drawer-expanded"
                     onClick={(e) => e.stopPropagation()}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
-                    transition={{ type: "spring", stiffness: 400, damping: 30 }}
-                    style={{ width: '100%', height: '100%' }}
+                    {...PANEL_MOTION}
                   >
                     <WifiPanel
                       enabled={wifiEnabled}
                       onToggle={toggleWifi}
-                      onBack={() => setNectarMode('command-center')}
+                      onBack={() => setNookMode('command-center')}
                       onPinChange={setNotchPinned}
                     />
                   </motion.div>
@@ -2708,20 +2846,16 @@ function App() {
 
               {/* Bluetooth Devices Panel */}
               <AnimatePresence>
-                {nectarMode === 'bluetooth' && (
+                {nookMode === 'bluetooth' && (
                   <motion.div
                     className="bluetooth-drawer-expanded"
                     onClick={(e) => e.stopPropagation()}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
-                    transition={{ type: "spring", stiffness: 400, damping: 30 }}
-                    style={{ width: '100%', height: '100%' }}
+                    {...PANEL_MOTION}
                   >
                     <BluetoothPanel
                       enabled={bluetoothEnabled}
                       onToggle={toggleBluetooth}
-                      onBack={() => setNectarMode('command-center')}
+                      onBack={() => setNookMode('command-center')}
                       onPinChange={setNotchPinned}
                     />
                   </motion.div>
@@ -2793,29 +2927,10 @@ function NotchIcon() {
   );
 }
 
-function BellIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9z" />
-      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-    </svg>
-  );
-}
-
 function ReloadIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
       <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
-    </svg>
-  );
-}
-
-function BatterySaverIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="2" y="7" width="16" height="10" rx="2" />
-      <path d="M22 11v2" />
-      <path d="M6 12h4l2-3v6l-2-3H6" />
     </svg>
   );
 }

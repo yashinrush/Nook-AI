@@ -139,7 +139,10 @@ fn running_conflicts() -> String {
 
 fn sensitive_key(key: &str) -> bool {
     let k = key.to_lowercase();
-    ["caldav", "ics", "token", "password", "email", "account", "url", "location", "weather-cached"]
+    [
+        "caldav", "ics", "token", "password", "email", "account", "url", "location", "weather",
+        "key", "secret", "api", "lat", "lon", "city", "clipboard", "notes",
+    ]
         .iter()
         .any(|s| k.contains(s))
 }
@@ -209,9 +212,9 @@ pub fn build_report(app: &AppHandle) -> String {
     let hook_age = if last == 0 { "never".to_string() } else { format!("{}ms ago", now - last) };
 
     let report = format!(
-        "Nectar diagnostics\n\
+        "Nook diagnostics\n\
          ==================\n\
-         Nectar: {version}\n\
+         Nook: {version}\n\
          Windows: {windows}\n\
          WebView2: {webview}\n\
          GPU: {gpu}\n\

@@ -1,3 +1,4 @@
+import "./legacyKeys"; // must stay first: renames pre-rebrand storage keys
 import { StrictMode, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -19,8 +20,8 @@ const VIEWS: { id: View; label: string }[] = [
   { id: "agenda", label: "Agenda" },
 ];
 
-const VIEW_KEY = "nectar-calendar-window-view";
-const HIDDEN_KEY = "nectar-calendar-hidden";
+const VIEW_KEY = "nook-calendar-window-view";
+const HIDDEN_KEY = "nook-calendar-hidden";
 const appWindow = getCurrentWebviewWindow();
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -73,20 +74,43 @@ function ago(ms: number | null): string {
 }
 
 function colorStyle(e: CalEvent): React.CSSProperties {
-  return { ["--c" as string]: e.color ?? "var(--nectar-text, #fff)" };
+  return { ["--c" as string]: e.color ?? "var(--nook-text, #fff)" };
 }
 
 function CalendarWindow() {
   const state = useCaldav();
-  const today = startOfDay(new Date());
+  const [today, setToday] = useState<Date>(() => startOfDay(new Date()));
+  const todayRef = useRef(today);
   const [view, setViewState] = useState<View>(readView);
   const [anchor, setAnchor] = useState<Date>(today);
   const [hidden, setHidden] = useState<Set<string>>(readHidden);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const hour12 = localStorage.getItem("nectar-time-format-24h") !== "true";
+  const hour12 = localStorage.getItem("nook-time-format-24h") !== "true";
 
   useEffect(() => initTheme(), []);
+
+  // The window lives for days; roll "today" (and an anchor sitting on it) over
+  // when the window is shown again after midnight.
+  useEffect(() => {
+    const refreshToday = () => {
+      const now = startOfDay(new Date());
+      const prev = todayRef.current;
+      if (now.getTime() === prev.getTime()) return;
+      todayRef.current = now;
+      setToday(now);
+      setAnchor((a) => (sameDay(a, prev) ? now : a));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshToday();
+    };
+    window.addEventListener("focus", refreshToday);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", refreshToday);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     appWindow.setEffects({ effects: [Effect.Acrylic], state: EffectState.Active, color: [10, 10, 15, 20] }).catch(() => {});
@@ -178,7 +202,7 @@ function CalendarWindow() {
           <ul className="cw-sources">
             {state.calendars.map((c) => {
               const off = hidden.has(c.name);
-              const color = c.color ?? "var(--nectar-text, #fff)";
+              const color = c.color ?? "var(--nook-text, #fff)";
               return (
                 <li key={c.name}>
                   <button onClick={() => toggleCalendar(c.name)} className={off ? "off" : ""}>
@@ -458,7 +482,11 @@ function WeekView({ anchor, today, events, time, onOpen }: { anchor: Date; today
 
 function DayView({ day, events, time }: { day: Date; events: CalEvent[]; time: (ms: number) => string }) {
   const list = eventsOn(events, day);
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
   if (list.length === 0) return <div className="cw-empty-day">Nothing planned</div>;
   return (
     <div className="cw-list">

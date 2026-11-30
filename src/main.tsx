@@ -1,3 +1,4 @@
+import "./legacyKeys"; // must stay first: renames pre-rebrand storage keys
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";

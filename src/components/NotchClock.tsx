@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
+import { useNotchKeyboard } from "./panelKit";
 import type { Stopwatch } from "../hooks/useStopwatch";
 import { formatStopwatch, parseDuration } from "../clockFormat";
 
 type Tab = "timer" | "stopwatch";
 
-const TAB_KEY = "nectar-clock-tab";
+const TAB_KEY = "nook-clock-tab";
 const PRESETS = [5, 15, 25, 50];
 
 export function StopwatchReadout({ base, startedAt, precise }: { base: number; startedAt: number | null; precise: boolean }) {
@@ -61,6 +62,7 @@ export function NotchClock({
   onResetTimer,
   stopwatch,
 }: Props) {
+  const keyboard = useNotchKeyboard();
   const [savedTab, setSavedTab] = useState<Tab>(readTab);
   const [custom, setCustom] = useState("");
   const [invalid, setInvalid] = useState(false);
@@ -134,6 +136,9 @@ export function NotchClock({
 
             <form className={`timer-custom${invalid ? " invalid" : ""}`} onSubmit={submitCustom}>
               <input
+                onFocus={keyboard.grab}
+                onMouseDown={keyboard.grab}
+                onBlur={keyboard.release}
                 value={custom}
                 onChange={(e) => {
                   setCustom(e.target.value);

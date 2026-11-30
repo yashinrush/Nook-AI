@@ -451,6 +451,60 @@ fn settings_cache() -> &'static std::sync::Mutex<std::collections::HashMap<Strin
     crate::state::SETTINGS_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+/// Key prefixes from the app's earlier names, oldest first. Keys with these
+/// prefixes are renamed to `nook-` on startup and on import.
+const LEGACY_KEY_PREFIXES: [&str; 2] = ["bloom-", "nectar-"];
+
+/// The current name for a legacy settings key, or None if it isn't one.
+pub fn current_setting_key(key: &str) -> Option<String> {
+    LEGACY_KEY_PREFIXES
+        .iter()
+        .find_map(|prefix| key.strip_prefix(prefix))
+        .map(|rest| format!("nook-{rest}"))
+}
+
+/// Renames legacy keys in place. A value already stored under the current
+/// name wins; otherwise the newer legacy name ("nectar-") beats the older
+/// one ("bloom-"). Returns true if anything changed.
+pub fn migrate_legacy_keys(settings: &mut std::collections::HashMap<String, serde_json::Value>) -> bool {
+    let mut legacy: Vec<String> = settings
+        .keys()
+        .filter(|k| current_setting_key(k).is_some())
+        .cloned()
+        .collect();
+    if legacy.is_empty() {
+        return false;
+    }
+    // Oldest prefix first, so a newer legacy value overwrites an older one.
+    legacy.sort_by_key(|k| LEGACY_KEY_PREFIXES.iter().position(|p| k.starts_with(p)));
+    let already_current: std::collections::HashSet<String> = legacy
+        .iter()
+        .filter_map(|k| current_setting_key(k))
+        .filter(|k| settings.contains_key(k))
+        .collect();
+    for old in legacy {
+        let (Some(new), Some(value)) = (current_setting_key(&old), settings.remove(&old)) else { continue };
+        if !already_current.contains(&new) {
+            settings.insert(new, value);
+        }
+    }
+    true
+}
+
+/// Rewrites settings.json with legacy keys renamed. Call once at startup,
+/// before the cache is loaded. Leaves an unreadable file untouched.
+pub fn migrate_settings_file(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Some(path) = app.path().app_config_dir().ok().map(|p| p.join("settings.json")) else { return };
+    let Ok(_guard) = crate::state::SETTINGS_FILE_LOCK.lock() else { return };
+    let Ok(mut settings) = read_settings_file(&path) else { return };
+    if migrate_legacy_keys(&mut settings) {
+        if let Err(e) = write_settings_file(&path, &settings) {
+            crate::diagnostics::log(&format!("Couldn't migrate legacy settings keys: {e}"));
+        }
+    }
+}
+
 /// Load settings.json into the in-memory cache. Call once at startup.
 pub fn init_settings_cache(app: &tauri::AppHandle) {
     use tauri::Manager;
@@ -465,6 +519,18 @@ pub fn init_settings_cache(app: &tauri::AppHandle) {
     }
 }
 
+/// Moves a secret saved under a pre-rebrand keyring service name to the current one,
+/// returning it. Leaves the legacy entry in place if the new one can't be written.
+pub fn migrate_keyring_secret(legacy_service: &str, service: &str, user: &str) -> Option<String> {
+    let legacy = keyring::Entry::new(legacy_service, user).ok()?;
+    let secret = legacy.get_password().ok()?;
+    let saved = keyring::Entry::new(service, user).and_then(|e| e.set_password(&secret));
+    if saved.is_ok() {
+        let _ = legacy.delete_credential();
+    }
+    Some(secret)
+}
+
 /// Replace the entire settings cache (used by the file watcher on external changes).
 pub fn replace_settings_cache(new_settings: std::collections::HashMap<String, serde_json::Value>) {
     if let Ok(mut cache) = settings_cache().lock() {
@@ -472,8 +538,8 @@ pub fn replace_settings_cache(new_settings: std::collections::HashMap<String, se
     }
 }
 
-pub fn get_nectar_scale(_app: &tauri::AppHandle) -> f64 {
-    get_setting_str(_app, "nectar-scale")
+pub fn get_nook_scale(_app: &tauri::AppHandle) -> f64 {
+    get_setting_str(_app, "nook-scale")
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(1.0)
 }
@@ -956,13 +1022,6 @@ pub fn save_setting_file(
     Ok(settings)
 }
 
-pub fn get_bloom_scale(_app: &tauri::AppHandle) -> f64 {
-    get_setting_str(_app, "bloom-scale")
-        .or_else(|| get_setting_str(_app, "nectar-scale"))
-        .and_then(|s| s.parse::<f64>().ok())
-        .unwrap_or(1.0)
-}
-
 fn dock_setting_enabled(value: Option<&serde_json::Value>) -> bool {
     value.is_none_or(|value| value.as_str() == Some("true"))
 }
@@ -971,7 +1030,7 @@ pub fn dock_enabled() -> bool {
     crate::state::SETTINGS_CACHE.get().is_none_or(|cache| {
         cache
             .lock()
-            .map(|settings| dock_setting_enabled(settings.get("bloom-dock-enabled").or_else(|| settings.get("nook-dock-enabled"))))
+            .map(|settings| dock_setting_enabled(settings.get("nook-dock-enabled")))
             .unwrap_or(false)
     })
 }
@@ -1015,7 +1074,7 @@ mod tests {
         assert!(!out.contains('%'), "got {out}");
 
         // Unknown variables stay verbatim
-        assert_eq!(expand_env_vars("%NECTAR_NOT_A_REAL_VAR%\\x"), "%NECTAR_NOT_A_REAL_VAR%\\x");
+        assert_eq!(expand_env_vars("%NOOK_NOT_A_REAL_VAR%\\x"), "%NOOK_NOT_A_REAL_VAR%\\x");
 
         // Unclosed percent is left alone
         assert_eq!(expand_env_vars("50% done"), "50% done");
@@ -1036,7 +1095,36 @@ mod tests {
 
         // Already-qualified paths and nonsense are not resolved
         assert_eq!(resolve_executable_path("C:\\Windows\\notepad.exe"), None);
-        assert_eq!(resolve_executable_path("nectar-definitely-not-installed"), None);
+        assert_eq!(resolve_executable_path("nook-definitely-not-installed"), None);
         assert_eq!(resolve_executable_path(""), None);
+    }
+}
+
+#[cfg(test)]
+mod legacy_key_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn renames_legacy_prefixes() {
+        assert_eq!(current_setting_key("nectar-dock-mode").as_deref(), Some("nook-dock-mode"));
+        assert_eq!(current_setting_key("bloom-scale").as_deref(), Some("nook-scale"));
+        assert_eq!(current_setting_key("nook-scale"), None);
+        assert_eq!(current_setting_key("nectarine"), None);
+    }
+
+    #[test]
+    fn current_beats_nectar_beats_bloom() {
+        let mut s: std::collections::HashMap<String, serde_json::Value> = [
+            ("bloom-a", json!("bloom")), ("nectar-a", json!("nectar")),
+            ("bloom-b", json!("bloom")), ("nectar-b", json!("nectar")), ("nook-b", json!("nook")),
+            ("bloom-c", json!("bloom")),
+        ].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        assert!(migrate_legacy_keys(&mut s));
+        assert_eq!(s.get("nook-a"), Some(&json!("nectar")));
+        assert_eq!(s.get("nook-b"), Some(&json!("nook")));
+        assert_eq!(s.get("nook-c"), Some(&json!("bloom")));
+        assert_eq!(s.len(), 3);
+        assert!(!migrate_legacy_keys(&mut s));
     }
 }

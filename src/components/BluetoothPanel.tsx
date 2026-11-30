@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNotchKeyboard } from "./panelKit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -81,6 +82,8 @@ interface BluetoothPanelProps {
 }
 
 export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: BluetoothPanelProps) {
+	// The pairing PIN field needs keystrokes; the notch window refuses focus otherwise.
+	const keyboard = useNotchKeyboard();
 	const [devices, setDevices] = useState<BtDevice[] | null>(null);
 	const [selected, setSelected] = useState<string | null>(null);
 	const [busy, setBusy] = useState<string | null>(null);
@@ -237,6 +240,9 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 					className="qp-input"
 					placeholder="PIN shown on the device"
 					autoFocus
+					ref={(el) => { if (el) keyboard.grab(); }}
+					onFocus={keyboard.grab}
+					onBlur={keyboard.release}
 					value={pin}
 					onChange={(e) => setPin(e.target.value)}
 					onKeyDown={(e) => {
@@ -313,7 +319,7 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 						role="radio"
 						aria-checked={shown === look.art}
 						onClick={() => {
-							// Picking what Bloom would guess anyway clears the pick,
+							// Picking what Nook would guess anyway clears the pick,
 							// so a later, better guess still applies.
 							setDeviceLook(d.name, look.art === deviceArtFor(d) ? null : look.art);
 							setLooksVersion((v) => v + 1);

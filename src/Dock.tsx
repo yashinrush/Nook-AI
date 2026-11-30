@@ -81,13 +81,23 @@ const fileOf = (p: string) =>
 // AUMIDs identify one app. Two PWAs in the same browser must never match on the shared exe name.
 const isIdentifier = (p: string) => !p.includes('/') && !p.includes('\\');
 
-const isNectarWindow = (app: { name: string; path: string }) => {
+const isNookWindow = (app: { name: string; path: string }) => {
   const p = app.path.toLowerCase();
   const n = app.name.toLowerCase();
-  return p.includes('nook.exe') || n === 'nook' || p.includes('nectar.exe') || n === 'nectar';
+  return p.includes('nook.exe') || n === 'nook' || p.includes('nook.exe') || n === 'nook';
 };
 
 // Start button icon: a public asset, or the data URI of an uploaded icon ("custom:" prefix).
+function parseMixedOrder(raw: unknown): string[] {
+  if (typeof raw !== "string" || !raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((k): k is string => typeof k === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 function resolveStartIcon(startIcon: string): string {
   if (startIcon === "windows") return "/windows.png";
   if (startIcon === "app") return "/nook-app.png";
@@ -146,19 +156,20 @@ const Dock = memo(function Dock() {
   const iconsRef = useRef<Record<string, string>>({});
   const [, setIconsTick] = useState(0); 
   const [dockMode, setDockMode] = useState(() => {
-    const raw = localStorage.getItem("nectar-dock-mode") || "smart";
+    const raw = localStorage.getItem("nook-dock-mode") || "smart";
     if (raw === "auto-hide") return "smart";
     return raw;
   });
-  const [dockPreviewEnabled, setDockPreviewEnabled] = useState(() => localStorage.getItem("nectar-dock-preview-enabled") !== "false");
-  const [dockSearchEnabled, setDockSearchEnabled] = useState(() => localStorage.getItem("nectar-dock-search-enabled") !== "false");
-  const [dockCalendarEnabled, setDockCalendarEnabled] = useState(() => localStorage.getItem("nectar-dock-calendar-enabled") !== "false");
-  const [dockIconOnly, setDockIconOnly] = useState(() => localStorage.getItem("nectar-dock-icon-only") === "true");
-  const [dockAdaptive, setDockAdaptive] = useState(() => localStorage.getItem("nectar-dock-adaptive") === "true");
-  const [startIcon, setStartIcon] = useState(() => localStorage.getItem("nectar-start-icon") || "default");
+  const [dockPreviewEnabled, setDockPreviewEnabled] = useState(() => localStorage.getItem("nook-dock-preview-enabled") !== "false");
+  const [dockSearchEnabled, setDockSearchEnabled] = useState(() => localStorage.getItem("nook-dock-search-enabled") !== "false");
+  const [dockCalendarEnabled, setDockCalendarEnabled] = useState(() => localStorage.getItem("nook-dock-calendar-enabled") !== "false");
+  const [dockIconOnly, setDockIconOnly] = useState(() => localStorage.getItem("nook-dock-icon-only") === "true");
+  const [dockAdaptive, setDockAdaptive] = useState(() => localStorage.getItem("nook-dock-adaptive") === "true");
+  const [startIcon, setStartIcon] = useState(() => localStorage.getItem("nook-start-icon") || "default");
   const [isMaximized, setIsMaximized] = useState(false);
-  const [dockMixedReorder, setDockMixedReorder] = useState(() => localStorage.getItem("nectar-dock-mixed-reorder") === "true");
-  const [mixedOrder, setMixedOrder] = useState<string[]>([]);
+  const [dockMixedReorder, setDockMixedReorder] = useState(() => localStorage.getItem("nook-dock-mixed-reorder") === "true");
+  const [mixedOrder, setMixedOrder] = useState<string[]>(() => parseMixedOrder(localStorage.getItem("nook-dock-mixed-order")));
+  const mixedOrderRef = useRef<string[]>(mixedOrder);
   const [previewData, setPreviewData] = useState<{ id: string, previews: { hwnd: number, title: string, image: string }[] } | null>(null);
   const [isDockHovered, setIsDockHovered] = useState(false);
   const [isEdgeHovered, setIsEdgeHovered] = useState(false);
@@ -182,7 +193,7 @@ const Dock = memo(function Dock() {
   const toastTimerRef = useRef<any>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const [popupBottom, setPopupBottom] = useState(56);
-  const [scale, setScale] = useState(() => parseFloat(localStorage.getItem("nectar-scale") || "1.0"));
+  const [scale, setScale] = useState(() => parseFloat(localStorage.getItem("nook-scale") || "1.0"));
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const pinnedItemsRef = useRef<AppInfo[]>([]);
   const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
@@ -272,7 +283,7 @@ const Dock = memo(function Dock() {
     const updateRect = () => {
       if (dockRef.current) {
         const rect = dockRef.current.getBoundingClientRect();
-        const hasPreview = !!previewData;
+        const hasPreview = dockPreviewEnabled && !!previewData;
         const next = {
           x: Math.round(rect.x) - (hasPreview ? 500 : 0),
           y: Math.round(rect.y) - (hasPreview ? 320 : 0),
@@ -309,7 +320,7 @@ const Dock = memo(function Dock() {
       clearInterval(poll);
       cancelAnimationFrame(rafId);
     };
-  }, [pinnedApps, activeApps, isHidden, previewData, scale]);
+  }, [pinnedApps, activeApps, isHidden, previewData, scale, dockPreviewEnabled]);
 
   const refreshDockMode = () => {
     invoke<string>('get_dock_mode_for_window').then(setDockMode).catch(() => {});
@@ -328,28 +339,32 @@ const Dock = memo(function Dock() {
 
       refreshDockMode();
 
-      const preview = getVal("nectar-dock-preview-enabled", "true");
+      const preview = getVal("nook-dock-preview-enabled", "true");
       setDockPreviewEnabled(preview === "true");
 
-      const searchEnabled = getVal("nectar-dock-search-enabled", "true");
+      const searchEnabled = getVal("nook-dock-search-enabled", "true");
       setDockSearchEnabled(searchEnabled === "true");
 
-      const calendarEnabled = getVal("nectar-dock-calendar-enabled", "true");
+      const calendarEnabled = getVal("nook-dock-calendar-enabled", "true");
       setDockCalendarEnabled(calendarEnabled === "true");
 
-      const iconOnly = getVal("nectar-dock-icon-only", "false");
+      const iconOnly = getVal("nook-dock-icon-only", "false");
       setDockIconOnly(iconOnly === "true");
 
-      const adaptive = getVal("nectar-dock-adaptive", "false");
+      const adaptive = getVal("nook-dock-adaptive", "false");
       setDockAdaptive(adaptive === "true");
 
-      const startIconVal = getVal("nectar-start-icon", "default") || "default";
+      const startIconVal = getVal("nook-start-icon", "default") || "default";
       setStartIcon(startIconVal);
 
-      const mixedReorder = getVal("nectar-dock-mixed-reorder", "false");
+      const mixedReorder = getVal("nook-dock-mixed-reorder", "false");
       setDockMixedReorder(mixedReorder === "true");
 
-      const scaleVal = getVal("nectar-scale");
+      const savedMixedOrder = parseMixedOrder(getVal("nook-dock-mixed-order"));
+      mixedOrderRef.current = savedMixedOrder;
+      setMixedOrder(savedMixedOrder);
+
+      const scaleVal = getVal("nook-scale");
       if (scaleVal !== null) setScale(parseFloat(scaleVal));
 
       const pinned = await invoke<AppInfo[]>('load_pinned_apps');
@@ -394,18 +409,23 @@ const Dock = memo(function Dock() {
 
   useSettingsSync(
     {
-      "nectar-dock-mode": refreshDockMode,
-      "nectar-dock-mode-by-monitor": refreshDockMode,
-      "nectar-dock-monitor-mode": refreshDockMode,
-      "nectar-dock-monitor-id": refreshDockMode,
-      "nectar-dock-preview-enabled": setDockPreviewEnabled,
-      "nectar-dock-search-enabled": setDockSearchEnabled,
-      "nectar-dock-calendar-enabled": setDockCalendarEnabled,
-      "nectar-dock-icon-only": setDockIconOnly,
-      "nectar-dock-adaptive": setDockAdaptive,
-      "nectar-start-icon": setStartIcon,
-      "nectar-dock-mixed-reorder": setDockMixedReorder,
-      "nectar-scale": setScale,
+      "nook-dock-mode": refreshDockMode,
+      "nook-dock-mode-by-monitor": refreshDockMode,
+      "nook-dock-monitor-mode": refreshDockMode,
+      "nook-dock-monitor-id": refreshDockMode,
+      "nook-dock-preview-enabled": setDockPreviewEnabled,
+      "nook-dock-search-enabled": setDockSearchEnabled,
+      "nook-dock-calendar-enabled": setDockCalendarEnabled,
+      "nook-dock-icon-only": setDockIconOnly,
+      "nook-dock-adaptive": setDockAdaptive,
+      "nook-start-icon": setStartIcon,
+      "nook-dock-mixed-reorder": setDockMixedReorder,
+      "nook-dock-mixed-order": (v) => {
+        const order = parseMixedOrder(typeof v === "string" ? v : JSON.stringify(v));
+        mixedOrderRef.current = order;
+        setMixedOrder(order);
+      },
+      "nook-scale": setScale,
     }
   );
 
@@ -801,6 +821,7 @@ const Dock = memo(function Dock() {
   };
 
   const handleMixedReorder = (newKeys: string[]) => {
+    mixedOrderRef.current = newKeys;
     setMixedOrder(newKeys);
     const pinnedKeys = new Set(pinnedApps.map(itemKey));
     const newPinnedOrder = newKeys.filter(k => pinnedKeys.has(k));
@@ -816,6 +837,9 @@ const Dock = memo(function Dock() {
   const handleMixedDragEnd = (app: AppInfo) => {
     setIsDragging(false);
     setPressedApp(null);
+    const orderJson = JSON.stringify(mixedOrderRef.current);
+    try { localStorage.setItem("nook-dock-mixed-order", orderJson); } catch {}
+    invoke('save_setting', { key: "nook-dock-mixed-order", value: orderJson }).catch(console.error);
     if (app.is_pinned) {
       invoke('save_pinned_apps', { apps: pinnedApps }).catch(console.error);
     }
@@ -848,6 +872,11 @@ const Dock = memo(function Dock() {
     if (!hoveredApp) {
       const timer = setTimeout(() => setPreviewData(null), 100);
       return () => clearTimeout(timer);
+    }
+
+    if (!dockPreviewEnabled) {
+      setPreviewData(null);
+      return;
     }
 
     if (hoveredApp && !isDragging) {
@@ -894,7 +923,7 @@ const Dock = memo(function Dock() {
     return () => {
       if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
     };
-  }, [hoveredApp, isDragging, dockItems]);
+  }, [hoveredApp, isDragging, dockItems, dockPreviewEnabled]);
 
   const iconVariants = {
     idle: { y: 0, scale: 1 },
@@ -974,7 +1003,7 @@ const Dock = memo(function Dock() {
                       handleAppClick(startItem);
                     }}
                   >
-                    <img src={resolveStartIcon(startIcon)} alt="Start" className="nectar-icon-img" style={startIcon.startsWith("custom:") ? { borderRadius: "8px" } : undefined} draggable={false} />
+                    <img src={resolveStartIcon(startIcon)} alt="Start" className="nook-icon-img" style={startIcon.startsWith("custom:") ? { borderRadius: "8px" } : undefined} draggable={false} />
                   </motion.div>
                 </motion.div>
               )}
@@ -1124,13 +1153,13 @@ const Dock = memo(function Dock() {
                     const allowPathFallback = !isHost || !app.is_running;
                     const icon = customIcons[cacheKey] || (allowPathFallback && customIcons[app.path]) || iconsRef.current[cacheKey] || (allowPathFallback && iconsRef.current[app.path]) || app.icon;
                     
-                    const isNectarOrSettings = isNectarWindow(app);
+                    const isNookOrSettings = isNookWindow(app);
                     
-                    return (icon || isNectarOrSettings) ? (
+                    return (icon || isNookOrSettings) ? (
                       <img 
-                        src={isNectarOrSettings ? "/nook.png" : (icon ?? undefined)} 
+                        src={isNookOrSettings ? "/nook.png" : (icon ?? undefined)} 
                         alt={app.name} 
-                        className={isNectarOrSettings ? "nectar-icon-img" : ""} 
+                        className={isNookOrSettings ? "nook-icon-img" : ""} 
                         draggable={false} 
                       />
                     ) : (
@@ -1230,9 +1259,9 @@ const Dock = memo(function Dock() {
                         // Running host items skip the shared path fallback, or the browser's icon leaks onto its PWAs.
                     const allowPathFallback = !isHost || !app.is_running;
                     const icon = customIcons[cacheKey] || (allowPathFallback && customIcons[app.path]) || iconsRef.current[cacheKey] || (allowPathFallback && iconsRef.current[app.path]) || app.icon;
-                          const isNectarOrSettings = isNectarWindow(app);
-                          return (icon || isNectarOrSettings) ? (
-                            <img src={isNectarOrSettings ? "/nook.png" : (icon ?? undefined)} alt={app.name} className={isNectarOrSettings ? "nectar-icon-img" : ""} draggable={false} />
+                          const isNookOrSettings = isNookWindow(app);
+                          return (icon || isNookOrSettings) ? (
+                            <img src={isNookOrSettings ? "/nook.png" : (icon ?? undefined)} alt={app.name} className={isNookOrSettings ? "nook-icon-img" : ""} draggable={false} />
                           ) : (
                             <div className="fallback-icon">{app.name[0]}</div>
                           );
@@ -1328,9 +1357,9 @@ const Dock = memo(function Dock() {
                           // Running host items skip the shared path fallback, or the browser's icon leaks onto its PWAs.
                     const allowPathFallback = !isHost || !app.is_running;
                     const icon = customIcons[cacheKey] || (allowPathFallback && customIcons[app.path]) || iconsRef.current[cacheKey] || (allowPathFallback && iconsRef.current[app.path]) || app.icon;
-                          const isNectarOrSettings = isNectarWindow(app);
-                          return (icon || isNectarOrSettings) ? (
-                            <img src={isNectarOrSettings ? "/nook.png" : (icon ?? undefined)} alt={app.name} className={isNectarOrSettings ? "nectar-icon-img" : ""} draggable={false} />
+                          const isNookOrSettings = isNookWindow(app);
+                          return (icon || isNookOrSettings) ? (
+                            <img src={isNookOrSettings ? "/nook.png" : (icon ?? undefined)} alt={app.name} className={isNookOrSettings ? "nook-icon-img" : ""} draggable={false} />
                           ) : (
                             <div className="fallback-icon">{app.name[0]}</div>
                           );
@@ -1416,7 +1445,7 @@ const Dock = memo(function Dock() {
               </div>
               <div 
                 className="menu-item has-submenu"
-                onMouseEnter={() => setActiveSubmenu('nectar')}
+                onMouseEnter={() => setActiveSubmenu('nook')}
                 onMouseLeave={() => setActiveSubmenu(null)}
               >
                 Nook Options
@@ -1454,7 +1483,7 @@ const Dock = memo(function Dock() {
               </div>
               <div 
                 className="menu-item has-submenu"
-                onMouseEnter={() => setActiveSubmenu('nectar')}
+                onMouseEnter={() => setActiveSubmenu('nook')}
                 onMouseLeave={() => setActiveSubmenu(null)}
               >
                 Nook Options

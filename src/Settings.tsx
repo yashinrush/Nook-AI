@@ -1,3 +1,4 @@
+import "./legacyKeys"; // must stay first: renames pre-rebrand storage keys
 import { StrictMode, useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -153,8 +154,8 @@ function SettingsApp() {
               toggleUpdateIndicator={settings.toggleUpdateIndicator}
               lowBatteryThreshold={settings.lowBatteryThreshold}
               handleThresholdChange={settings.handleThresholdChange}
-              restartNectar={settings.restartNectar}
-              quitNectar={settings.quitNectar}
+              restartNook={settings.restartNook}
+              quitNook={settings.quitNook}
             />
           )}
           {activeTab === "appearance" && (
@@ -284,7 +285,7 @@ function SettingsApp() {
               handleResetSettings={settings.handleResetSettings}
               uninstallStatus={settings.uninstallStatus}
               uninstallError={settings.uninstallError}
-              handleUninstallNectar={settings.handleUninstallNectar}
+              handleUninstallNook={settings.handleUninstallNook}
             />
           )}
         </div>

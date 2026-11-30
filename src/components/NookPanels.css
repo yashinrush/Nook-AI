@@ -1,0 +1,528 @@
+/* Nook panels: clipboard, notes, focus, system monitor.
+   Colors come from the theme tokens set in theme.ts (Ember brand). */
+
+.nk-panel {
+	--ember: var(--nook-ember, #ff8a3d);
+	--glow: var(--nook-glow, #ffc56b);
+	--ink: var(--nook-text, #f5f3ef);
+	--ink-2: var(--nook-text-muted, rgba(245, 243, 239, 0.6));
+	--well: var(--nook-group-bg, rgba(255, 255, 255, 0.07));
+	--line: var(--nook-border, rgba(255, 255, 255, 0.1));
+
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 100%;
+	height: 100%;
+	padding: 10px 14px 12px;
+	box-sizing: border-box;
+	color: var(--ink);
+	font-size: 12px;
+	user-select: none;
+}
+
+.nk-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 24px;
+}
+.nk-header-icon {
+	display: inline-flex;
+	color: var(--ember);
+}
+.nk-title {
+	font-weight: 650;
+	font-size: 13px;
+	letter-spacing: 0.01em;
+}
+.nk-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin-left: auto;
+}
+
+.nk-meta {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	color: var(--ink-2);
+	font-size: 10.5px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.nk-icon-btn,
+.nk-text-btn,
+.nk-btn,
+.nk-chip,
+.nk-tab {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--ink-2);
+	font: inherit;
+	cursor: pointer;
+	transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+.nk-icon-btn {
+	width: 26px;
+	height: 26px;
+	border-radius: 8px;
+	flex-shrink: 0;
+}
+.nk-icon-btn.sm {
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+}
+.nk-icon-btn:hover,
+.nk-text-btn:hover,
+.nk-tab:hover {
+	background: var(--well);
+	color: var(--ink);
+}
+.nk-icon-btn.on {
+	color: var(--ember);
+}
+.nk-icon-btn:disabled {
+	opacity: 0.35;
+	pointer-events: none;
+}
+.nk-icon-btn:focus-visible,
+.nk-btn:focus-visible,
+.nk-chip:focus-visible,
+.nk-tab:focus-visible,
+.nk-text-btn:focus-visible {
+	outline: 2px solid var(--ember);
+	outline-offset: 1px;
+}
+.nk-text-btn {
+	height: 24px;
+	padding: 0 8px;
+	border-radius: 7px;
+	font-size: 11px;
+}
+
+.nk-btn {
+	height: 30px;
+	padding: 0 12px;
+	border-radius: 10px;
+	background: var(--well);
+	border-color: var(--line);
+	color: var(--ink);
+	font-weight: 600;
+}
+.nk-btn:hover {
+	border-color: var(--ember);
+}
+.nk-btn:active,
+.nk-chip:active {
+	transform: scale(0.97);
+}
+.nk-btn.primary {
+	background: linear-gradient(135deg, var(--ember), var(--glow));
+	border-color: transparent;
+	color: #1a0d04;
+}
+.nk-btn.primary:hover {
+	filter: brightness(1.06);
+}
+.nk-btn.grow {
+	flex: 1;
+}
+
+.nk-chip {
+	height: 24px;
+	padding: 0 10px;
+	border-radius: 999px;
+	background: var(--well);
+	border-color: var(--line);
+	font-size: 11px;
+	font-weight: 600;
+}
+.nk-chip.on {
+	color: var(--ember);
+	border-color: color-mix(in srgb, var(--ember) 55%, transparent);
+	background: color-mix(in srgb, var(--ember) 14%, transparent);
+}
+
+.nk-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.nk-scroll {
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: var(--line) transparent;
+}
+
+.nk-empty {
+	padding: 24px 12px;
+	text-align: center;
+	color: var(--ink-2);
+	line-height: 1.5;
+}
+.nk-ok {
+	color: #4ade80;
+}
+.nk-ember {
+	color: var(--ember);
+}
+
+/* ---- Clipboard ---- */
+.nk-search {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	height: 30px;
+	padding: 0 6px 0 10px;
+	border-radius: 10px;
+	background: var(--well);
+	border: 1px solid var(--line);
+	color: var(--ink-2);
+	cursor: text;
+}
+.nk-search:focus-within {
+	border-color: var(--ember);
+}
+.nk-search input {
+	flex: 1;
+	min-width: 0;
+	border: 0;
+	outline: 0;
+	background: transparent;
+	color: var(--ink);
+	font: inherit;
+	user-select: text;
+}
+.nk-list {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	flex: 1;
+	min-height: 0;
+	margin: 0 -4px;
+	padding: 0 4px;
+}
+.nk-clip {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 7px 8px 7px 10px;
+	border-radius: 9px;
+	border: 1px solid transparent;
+	cursor: pointer;
+}
+.nk-clip.selected {
+	background: var(--well);
+	border-color: var(--line);
+}
+.nk-clip-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	line-height: 1.35;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+.nk-clip-image {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.nk-clip-image img {
+	max-height: 40px;
+	max-width: 120px;
+	border-radius: 5px;
+	border: 1px solid var(--line);
+	object-fit: cover;
+}
+.nk-clip-side {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex-shrink: 0;
+}
+.nk-clip-actions {
+	display: flex;
+	gap: 2px;
+	opacity: 0;
+	transition: opacity 0.12s ease;
+}
+.nk-clip.selected .nk-clip-actions,
+.nk-clip:hover .nk-clip-actions {
+	opacity: 1;
+}
+
+/* ---- Notes ---- */
+.nk-tabs {
+	display: flex;
+	gap: 4px;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.nk-tab {
+	height: 24px;
+	padding: 0 10px;
+	border-radius: 7px;
+	font-size: 11px;
+	white-space: nowrap;
+	max-width: 120px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.nk-tab.active {
+	background: var(--well);
+	border-color: var(--line);
+	color: var(--ink);
+}
+.nk-tab.active::after {
+	content: "";
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: var(--ember);
+}
+.nk-tab.add {
+	padding: 0 7px;
+}
+.nk-notes {
+	flex: 1;
+	min-height: 0;
+	resize: none;
+	padding: 10px 12px;
+	border-radius: 12px;
+	border: 1px solid var(--line);
+	background: var(--well);
+	color: var(--ink);
+	font: 13px/1.5 inherit;
+	font-family: inherit;
+	outline: none;
+	user-select: text;
+}
+.nk-notes:focus {
+	border-color: color-mix(in srgb, var(--ember) 60%, transparent);
+}
+.nk-notes::placeholder {
+	color: var(--ink-2);
+}
+.nk-footer {
+	display: flex;
+	justify-content: space-between;
+	color: var(--ink-2);
+	font-size: 10.5px;
+	padding: 0 2px;
+}
+
+/* ---- Focus ---- */
+.nk-ring {
+	position: relative;
+	flex-shrink: 0;
+}
+/* Let the ring's glow spill past the SVG box instead of being cut off square. */
+.nk-ring svg {
+	overflow: visible;
+}
+.nk-ring-track {
+	stroke: var(--line, var(--nook-border, rgba(255, 255, 255, 0.18)));
+}
+.nk-ring-fill {
+	stroke: var(--ember, var(--nook-ember, #ff8a3d));
+	transition: stroke-dashoffset 0.9s linear;
+	filter: drop-shadow(0 0 6px color-mix(in srgb, var(--ember) 45%, transparent));
+}
+.nk-ring-center {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 2px;
+}
+.nk-focus {
+	display: flex;
+	gap: 16px;
+	align-items: center;
+	flex: 1;
+	min-height: 0;
+}
+.nk-focus-time {
+	font-size: 26px;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.02em;
+}
+.nk-focus-side {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	flex: 1;
+	min-width: 0;
+}
+.nk-stats {
+	display: flex;
+	gap: 18px;
+}
+.nk-stats > div {
+	display: flex;
+	flex-direction: column;
+}
+.nk-stat {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	font-size: 15px;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+}
+.nk-week {
+	display: flex;
+	gap: 6px;
+	height: 46px;
+}
+.nk-week-col {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+	font-size: 9.5px;
+	color: var(--ink-2);
+}
+.nk-week-bar {
+	flex: 1;
+	width: 100%;
+	max-width: 14px;
+	display: flex;
+	align-items: flex-end;
+	border-radius: 4px;
+	background: var(--well);
+	overflow: hidden;
+}
+.nk-week-fill {
+	width: 100%;
+	min-height: 2px;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--ember) 55%, transparent);
+	transition: height 0.4s ease;
+}
+.nk-week-fill.today {
+	background: linear-gradient(180deg, var(--glow), var(--ember));
+}
+
+/* Compact focus indicator in the closed notch. */
+.nk-focus-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--nook-text, #fff);
+	font-size: 11px;
+	font-weight: 650;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+}
+.nk-focus-pill .nk-ring-fill {
+	transition: none;
+	filter: none;
+}
+.nk-focus-pill .nk-ring-track {
+	stroke: rgba(255, 255, 255, 0.22);
+}
+
+/* ---- System monitor ---- */
+.nk-tiles {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 6px;
+	flex: 1;
+	min-height: 0;
+}
+.nk-tile {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding: 7px 9px;
+	border-radius: 11px;
+	background: var(--well);
+	border: 1px solid var(--line);
+	min-width: 0;
+}
+.nk-tile-head {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--ink-2);
+	font-size: 11px;
+}
+.nk-tile-head strong {
+	margin-left: auto;
+	color: var(--ink);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+.nk-spark {
+	width: 100%;
+	height: 26px;
+	display: block;
+}
+.nk-spark-line {
+	stroke: var(--ember);
+	stroke-width: 1.5;
+	stroke-linejoin: round;
+}
+.nk-spark-area {
+	fill: color-mix(in srgb, var(--ember) 16%, transparent);
+}
+.nk-spark.alt .nk-spark-line {
+	stroke: var(--glow);
+}
+.nk-spark.alt .nk-spark-area {
+	fill: transparent;
+}
+.nk-net {
+	position: relative;
+	height: 26px;
+}
+.nk-net .nk-spark {
+	position: absolute;
+	inset: 0;
+}
+.nk-net-legend {
+	display: flex;
+	justify-content: space-between;
+	width: 100%;
+}
+.nk-net-legend .alt {
+	color: var(--glow);
+}
+.nk-disk {
+	height: 4px;
+	border-radius: 2px;
+	background: var(--well);
+	overflow: hidden;
+}
+.nk-disk-fill {
+	height: 100%;
+	border-radius: 2px;
+	background: linear-gradient(90deg, var(--ember), var(--glow));
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.nk-ring-fill,
+	.nk-week-fill,
+	.nk-clip-actions {
+		transition: none;
+	}
+}
