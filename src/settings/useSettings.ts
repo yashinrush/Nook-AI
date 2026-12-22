@@ -899,13 +899,8 @@ export function useSettings() {
   const handleExportSettings = async () => {
     setExportStatus("exporting");
     try {
-      const { save: saveDialog } = await import("@tauri-apps/plugin-dialog");
       const settingsJson = await invoke<string>("export_settings");
-      const filePath = await saveDialog({
-        title: "Export Nook Settings",
-        defaultPath: "nook-settings.json",
-        filters: [{ name: "JSON", extensions: ["json"] }],
-      });
+      const filePath = await invoke<string | null>("pick_settings_export_path");
       if (filePath) {
         await invoke("write_settings_to_path", { path: filePath, content: settingsJson });
         setExportStatus("success");
@@ -923,14 +918,9 @@ export function useSettings() {
   const handleImportSettings = async () => {
     setImportStatus("importing");
     try {
-      const { open: openDialog } = await import("@tauri-apps/plugin-dialog");
-      const filePath = await openDialog({
-        title: "Import Nook Settings",
-        filters: [{ name: "JSON", extensions: ["json"] }],
-        multiple: false,
-      });
+      const filePath = await invoke<string | null>("pick_settings_import_path");
       if (filePath) {
-        const content = await invoke<string>("read_settings_from_path", { path: filePath as string });
+        const content = await invoke<string>("read_settings_from_path", { path: filePath });
         await invoke("import_settings", { settings: content });
         // Mirror the imported values into localStorage so theme etc. apply now.
         try {

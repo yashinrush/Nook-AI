@@ -195,6 +195,8 @@ fn main() {
             kill_process,
             export_settings,
             import_settings,
+            pick_settings_import_path,
+            pick_settings_export_path,
             read_settings_from_path,
             write_settings_to_path,
             updater::check_for_updates,
