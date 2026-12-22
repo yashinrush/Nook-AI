@@ -8,7 +8,142 @@ use crate::types::{IntRect, AppInfo, BrightnessChangeEvent, WifiStatus, AudioSes
 use crate::state::*;
 use crate::utils::*;
 use crate::services::{register_appbar, register_dock_appbar, sync_overlays, unregister_appbar_native, enum_windows_proc};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+static ALLOWED_SETTINGS_READ_PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+static ALLOWED_SETTINGS_WRITE_PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+fn allowed_settings_read_paths() -> &'static Mutex<HashSet<PathBuf>> {
+    ALLOWED_SETTINGS_READ_PATHS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn allowed_settings_write_paths() -> &'static Mutex<HashSet<PathBuf>> {
+    ALLOWED_SETTINGS_WRITE_PATHS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn is_allowed_window_label(label: &str, allowed: &[&str]) -> bool {
+    allowed.contains(&label)
+}
+
+fn ensure_window_label(window: &tauri::WebviewWindow, allowed: &[&str]) -> Result<(), String> {
+    let label = window.label();
+    if is_allowed_window_label(label, allowed) {
+        Ok(())
+    } else {
+        Err(format!("Command not allowed from window '{label}'"))
+    }
+}
+
+fn ensure_settings_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    ensure_window_label(window, &["settings"])
+}
+
+fn ensure_notch_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if crate::state::is_notch_label(window.label()) {
+        Ok(())
+    } else {
+        Err(format!("Command not allowed from window '{}'", window.label()))
+    }
+}
+
+fn has_json_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+}
+
+fn canonicalize_settings_read_path(path: &Path) -> Result<PathBuf, String> {
+    if !has_json_extension(path) {
+        return Err("Settings import only supports .json files.".to_string());
+    }
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|e| format!("Failed to resolve settings file: {e}"))?;
+    if !has_json_extension(&canonical) {
+        return Err("Settings import only supports .json files.".to_string());
+    }
+    let meta = std::fs::metadata(&canonical)
+        .map_err(|e| format!("Failed to inspect settings file: {e}"))?;
+    if !meta.is_file() {
+        return Err("Settings path is not a regular file.".to_string());
+    }
+    Ok(canonical)
+}
+
+fn canonicalize_settings_write_path(path: &Path) -> Result<PathBuf, String> {
+    if !has_json_extension(path) {
+        return Err("Settings export only supports .json files.".to_string());
+    }
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| "Settings export path must include a file name.".to_string())?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| "Settings export path must include a parent folder.".to_string())?;
+    let canonical_parent = std::fs::canonicalize(parent)
+        .map_err(|e| format!("Failed to resolve export folder: {e}"))?;
+    let resolved = canonical_parent.join(file_name);
+    if resolved.exists() {
+        let canonical_target = std::fs::canonicalize(&resolved)
+            .map_err(|e| format!("Failed to resolve export target: {e}"))?;
+        if !has_json_extension(&canonical_target) {
+            return Err("Settings export target must resolve to a .json file.".to_string());
+        }
+        let meta = std::fs::metadata(&canonical_target)
+            .map_err(|e| format!("Failed to inspect export target: {e}"))?;
+        if !meta.is_file() {
+            return Err("Settings export target is not a regular file.".to_string());
+        }
+        return Ok(canonical_target);
+    }
+    Ok(resolved)
+}
+
+fn record_allowed_path(store: &Mutex<HashSet<PathBuf>>, path: PathBuf) -> Result<(), String> {
+    let mut set = store.lock().map_err(|e| e.to_string())?;
+    if set.len() >= 16 {
+        set.clear();
+    }
+    set.insert(path);
+    Ok(())
+}
+
+fn take_allowed_path(store: &Mutex<HashSet<PathBuf>>, path: &Path) -> Result<bool, String> {
+    let mut set = store.lock().map_err(|e| e.to_string())?;
+    Ok(set.remove(path))
+}
+
+fn read_allowed_settings_file(path: &Path) -> Result<String, String> {
+    let canonical = canonicalize_settings_read_path(path)?;
+    if !take_allowed_path(allowed_settings_read_paths(), &canonical)? {
+        return Err("Refusing to read settings: path was not chosen via the import dialog.".to_string());
+    }
+    std::fs::read_to_string(&canonical).map_err(|e| format!("Failed to read file: {e}"))
+}
+
+fn write_allowed_settings_file(path: &Path, content: &str) -> Result<(), String> {
+    let canonical = canonicalize_settings_write_path(path)?;
+    if !take_allowed_path(allowed_settings_write_paths(), &canonical)? {
+        return Err("Refusing to write settings: path was not chosen via the export dialog.".to_string());
+    }
+    serde_json::from_str::<serde_json::Value>(content.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("Invalid settings JSON: {e}"))?;
+    std::fs::write(&canonical, content).map_err(|e| format!("Failed to write file: {e}"))
+}
+
+#[cfg(test)]
+fn allow_read_for_test(path: &Path) -> Result<(), String> {
+    let canonical = canonicalize_settings_read_path(path)?;
+    record_allowed_path(allowed_settings_read_paths(), canonical)
+}
+
+#[cfg(test)]
+fn allow_write_for_test(path: &Path) -> Result<(), String> {
+    let canonical = canonicalize_settings_write_path(path)?;
+    record_allowed_path(allowed_settings_write_paths(), canonical)
+}
 
 #[tauri::command]
 pub async fn set_menu_open(open: bool, rect: Option<IntRect>) {
@@ -94,10 +229,12 @@ pub fn set_window_height(window: Window, height: f64) {
 }
 
 #[tauri::command]
-pub fn resize_settings_window(app: AppHandle, width: f64, height: f64) {
+pub fn resize_settings_window(window: tauri::WebviewWindow, app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+    ensure_settings_window(&window)?;
     if let Some(win) = app.get_webview_window("settings") {
         let _ = win.set_size(tauri::LogicalSize::new(width, height));
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -106,7 +243,8 @@ pub fn set_ignore_cursor_events(window: Window, ignore: bool) {
 }
 
 #[tauri::command]
-pub fn show_in_folder(path: String) {
+pub fn show_in_folder(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    ensure_notch_window(&window)?;
     if let Ok(metadata) = std::fs::metadata(&path) {
         if metadata.is_dir() {
             let _ = std::process::Command::new("explorer.exe")
@@ -122,10 +260,12 @@ pub fn show_in_folder(path: String) {
             .args(["/select,", &path])
             .spawn();
     }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn open_file_path(path: String) -> Result<(), String> {
+pub fn open_file_path(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    ensure_notch_window(&window)?;
     // ShellExecute, not `cmd /c start`: cmd would run anything after a `&` in
     // a (perfectly legal) file name like "a&calc&.txt".
     crate::dock_extras::shell_execute(&path, None, "open")
@@ -140,10 +280,11 @@ pub struct SearchFileResult {
 }
 
 #[tauri::command]
-pub async fn search_user_files(query: String) -> Vec<SearchFileResult> {
+pub async fn search_user_files(window: tauri::WebviewWindow, query: String) -> Result<Vec<SearchFileResult>, String> {
+    ensure_notch_window(&window)?;
     let q = query.trim().to_lowercase();
     if q.len() < 2 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let mut results = Vec::new();
@@ -175,7 +316,7 @@ pub async fn search_user_files(query: String) -> Vec<SearchFileResult> {
                                     extension: ext,
                                 });
                                 if results.len() >= 8 {
-                                    return results;
+                                    return Ok(results);
                                 }
                             }
                         }
@@ -205,7 +346,7 @@ pub async fn search_user_files(query: String) -> Vec<SearchFileResult> {
                                 extension: ext,
                             });
                             if results.len() >= 8 {
-                                return results;
+                                return Ok(results);
                             }
                         }
                     }
@@ -214,7 +355,7 @@ pub async fn search_user_files(query: String) -> Vec<SearchFileResult> {
         }
     }
 
-    results
+    Ok(results)
 }
 
 
@@ -2089,17 +2230,20 @@ fn notch_anchor(app: &AppHandle) -> Option<(i32, i32)> {
 }
 
 #[tauri::command]
-pub fn hide_overlay(app: AppHandle) {
+pub fn hide_overlay(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
+    ensure_window_label(&window, &["overlay"])?;
     if let Some(win) = app.get_webview_window("overlay") { let _ = win.hide(); }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
+pub fn set_splash_fullscreen(window: tauri::WebviewWindow, app: AppHandle, fullscreen: bool) -> Result<(), String> {
+    ensure_window_label(&window, &["overlay"])?;
     let already_fullscreen = crate::state::OVERLAY_IN_SPLASH.swap(fullscreen, Ordering::Relaxed);
     if let Some(win) = app.get_webview_window("overlay") {
         if fullscreen {
             if already_fullscreen && win.is_visible().unwrap_or(false) {
-                return;
+                return Ok(());
             }
             let _ = win.hide();
             if let Ok(Some(monitor)) = win.primary_monitor() {
@@ -2114,11 +2258,14 @@ pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
             crate::services::sync_overlays(&app);
         }
     }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn sync_overlay_position(app: AppHandle) {
+pub fn sync_overlay_position(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
+    ensure_window_label(&window, &["overlay"])?;
     crate::services::sync_overlays(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -2601,7 +2748,8 @@ fn registered_uninstaller() -> Option<std::path::PathBuf> {
 }
 
 #[tauri::command]
-pub async fn uninstall_nook(handle: AppHandle) -> Result<(), String> {
+pub async fn uninstall_nook(window: tauri::WebviewWindow, handle: AppHandle) -> Result<(), String> {
+    ensure_settings_window(&window)?;
     crate::uninstall_registry::heal_uninstall_registration();
 
     let mut uninstaller = std::env::current_exe()
@@ -2627,14 +2775,16 @@ pub async fn uninstall_nook(handle: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn get_diagnostics(app: AppHandle) -> String {
-    tauri::async_runtime::spawn_blocking(move || crate::diagnostics::build_report(&app))
+pub async fn get_diagnostics(window: tauri::WebviewWindow, app: AppHandle) -> Result<String, String> {
+    ensure_settings_window(&window)?;
+    Ok(tauri::async_runtime::spawn_blocking(move || crate::diagnostics::build_report(&app))
         .await
-        .unwrap_or_else(|e| format!("Couldn't build the report: {e}"))
+        .unwrap_or_else(|e| format!("Couldn't build the report: {e}")))
 }
 
 #[tauri::command]
-pub fn open_log_folder() -> Result<(), String> {
+pub fn open_log_folder(window: tauri::WebviewWindow) -> Result<(), String> {
+    ensure_settings_window(&window)?;
     let dir = crate::diagnostics::log_dir().ok_or_else(|| "No log folder yet".to_string())?;
     std::process::Command::new("explorer")
         .arg(&dir)
@@ -2903,7 +3053,8 @@ pub fn load_settings(app: AppHandle) -> Result<HashMap<String, serde_json::Value
 }
 
 #[tauri::command]
-pub fn reset_settings(app: AppHandle) -> Result<(), String> {
+pub fn reset_settings(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
+    ensure_settings_window(&window)?;
     // Give notifications back before forgetting that a focus session muted them.
     crate::focus::restore(&app);
     let path = app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json");
@@ -3291,7 +3442,8 @@ const PROTECTED_PROCESS_NAMES: &[&str] = &[
 ];
 
 #[tauri::command]
-pub fn get_running_processes() -> Result<Vec<ProcessInfo>, String> {
+pub fn get_running_processes(window: tauri::WebviewWindow) -> Result<Vec<ProcessInfo>, String> {
+    ensure_settings_window(&window)?;
     unsafe {
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -3344,7 +3496,8 @@ pub fn get_running_processes() -> Result<Vec<ProcessInfo>, String> {
 }
 
 #[tauri::command]
-pub fn kill_process(pid: u32, name: String) -> Result<(), String> {
+pub fn kill_process(window: tauri::WebviewWindow, pid: u32, name: String) -> Result<(), String> {
+    ensure_settings_window(&window)?;
     if PROTECTED_PROCESS_NAMES.contains(&name.to_lowercase().as_str()) {
         return Err(format!("Refusing to end protected process: {name}"));
     }
@@ -3492,7 +3645,8 @@ pub fn get_system_accent_color() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn export_settings(app: AppHandle) -> Result<String, String> {
+pub fn export_settings(window: tauri::WebviewWindow, app: AppHandle) -> Result<String, String> {
+    ensure_settings_window(&window)?;
     let path = app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json");
     if let Ok(content) = std::fs::read_to_string(&path) {
         // Validate it's valid JSON before returning
@@ -3505,17 +3659,87 @@ pub fn export_settings(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn read_settings_from_path(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|e| format!("Failed to read file: {}", e))
+pub async fn pick_settings_import_path(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<Option<String>, String> {
+    ensure_settings_window(&window)?;
+    use tauri_plugin_dialog::DialogExt;
+
+    let parent = window.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_parent(&parent)
+            .set_title("Import Nook Settings")
+            .add_filter("JSON", &["json"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let path = file
+        .into_path()
+        .map_err(|e| format!("Unsupported file selection: {e}"))?;
+    let canonical = canonicalize_settings_read_path(&path)?;
+    record_allowed_path(allowed_settings_read_paths(), canonical.clone())?;
+    Ok(Some(canonical.to_string_lossy().to_string()))
 }
 
 #[tauri::command]
-pub fn write_settings_to_path(path: String, content: String) -> Result<(), String> {
-    std::fs::write(&path, content).map_err(|e| format!("Failed to write file: {}", e))
+pub async fn pick_settings_export_path(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<Option<String>, String> {
+    ensure_settings_window(&window)?;
+    use tauri_plugin_dialog::DialogExt;
+
+    let parent = window.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_parent(&parent)
+            .set_title("Export Nook Settings")
+            .set_file_name("nook-settings.json")
+            .add_filter("JSON", &["json"])
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let path = file
+        .into_path()
+        .map_err(|e| format!("Unsupported file selection: {e}"))?;
+    let canonical = canonicalize_settings_write_path(&path)?;
+    record_allowed_path(allowed_settings_write_paths(), canonical.clone())?;
+    Ok(Some(canonical.to_string_lossy().to_string()))
 }
 
 #[tauri::command]
-pub fn import_settings(app: AppHandle, settings: String) -> Result<(), String> {
+pub fn read_settings_from_path(window: tauri::WebviewWindow, path: String) -> Result<String, String> {
+    ensure_settings_window(&window)?;
+    read_allowed_settings_file(Path::new(&path))
+}
+
+#[tauri::command]
+pub fn write_settings_to_path(
+    window: tauri::WebviewWindow,
+    path: String,
+    content: String,
+) -> Result<(), String> {
+    ensure_settings_window(&window)?;
+    write_allowed_settings_file(Path::new(&path), &content)
+}
+
+#[tauri::command]
+pub fn import_settings(window: tauri::WebviewWindow, app: AppHandle, settings: String) -> Result<(), String> {
+    ensure_settings_window(&window)?;
     let mut imported: HashMap<String, serde_json::Value> =
         serde_json::from_str(settings.trim_start_matches('\u{feff}')).map_err(|e| format!("Invalid JSON: {}", e))?;
     // Backups made before the rebrand use the old key prefixes.
@@ -3665,7 +3889,8 @@ pub fn setup_settings_watcher(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn setup_shelf_drop(app: tauri::AppHandle) {
+pub fn setup_shelf_drop(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
+    ensure_notch_window(&window)?;
     let first = app.clone();
     let _ = app.run_on_main_thread(move || crate::shelf::setup(&first));
     tauri::async_runtime::spawn(async move {
@@ -3673,34 +3898,47 @@ pub fn setup_shelf_drop(app: tauri::AppHandle) {
         let late = app.clone();
         let _ = app.run_on_main_thread(move || crate::shelf::setup(&late));
     });
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn shelf_thumbnail(path: String) -> crate::shelf_preview::ShelfPreview {
-    tauri::async_runtime::spawn_blocking(move || crate::shelf_preview::preview(&path))
-        .await
-        .unwrap_or(crate::shelf_preview::ShelfPreview {
-            thumb: None,
-            text: None,
-            folder: false,
-        })
+pub async fn shelf_thumbnail(
+    window: tauri::WebviewWindow,
+    path: String,
+) -> Result<crate::shelf_preview::ShelfPreview, String> {
+    ensure_notch_window(&window)?;
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || crate::shelf_preview::preview(&path))
+            .await
+            .unwrap_or(crate::shelf_preview::ShelfPreview {
+                thumb: None,
+                text: None,
+                folder: false,
+            }),
+    )
 }
 
 #[tauri::command]
-pub async fn shelf_open(path: String) -> Result<(), String> {
+pub async fn shelf_open(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    ensure_notch_window(&window)?;
     tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn shelf_prune(paths: Vec<String>) -> Vec<String> {
-    paths
+pub async fn shelf_prune(
+    window: tauri::WebviewWindow,
+    paths: Vec<String>,
+) -> Result<Vec<String>, String> {
+    ensure_notch_window(&window)?;
+    Ok(paths
         .into_iter()
         .filter(|p| std::path::Path::new(p).exists())
-        .collect()
+        .collect())
 }
 
 #[tauri::command]
-pub fn shelf_drag_icon() -> Option<String> {
+pub fn shelf_drag_icon(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    ensure_notch_window(&window)?;
     use base64::Engine;
 
     let page = image::Rgba([246, 246, 246, 255]);
@@ -3722,13 +3960,17 @@ pub fn shelf_drag_icon() -> Option<String> {
     }
 
     let mut png_bytes: Vec<u8> = Vec::new();
-    img.write_to(
-        &mut std::io::Cursor::new(&mut png_bytes),
-        image::ImageFormat::Png,
-    )
-    .ok()?;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
-    Some(format!("data:image/png;base64,{b64}"))
+    let encoded = img
+        .write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            image::ImageFormat::Png,
+        )
+        .ok()
+        .map(|_| {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+            format!("data:image/png;base64,{b64}")
+        });
+    Ok(encoded)
 }
 
 #[tauri::command]
@@ -3866,5 +4108,82 @@ mod pwa_icon_tests {
             pwa_launch_target("C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", Some("Netflix")),
             Some("C:\\Start Menu\\Netflix.lnk".into())
         );
+    }
+}
+
+#[cfg(test)]
+mod settings_path_security_tests {
+    use super::{
+        allow_read_for_test, allow_write_for_test, is_allowed_window_label,
+        read_allowed_settings_file, write_allowed_settings_file,
+    };
+
+    #[test]
+    fn rejects_arbitrary_paths_even_if_json() {
+        let dir = std::env::temp_dir().join(format!("nook-sec-unpicked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let secret_json = dir.join("secret.json");
+        std::fs::write(&secret_json, br#"{"token":"x"}"#).expect("write secret json");
+        assert!(read_allowed_settings_file(&secret_json).is_err());
+
+        let out_json = dir.join("unpicked-write.json");
+        assert!(write_allowed_settings_file(&out_json, r#"{"a":1}"#).is_err());
+        assert!(!out_json.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_non_json_extensions() {
+        let dir = std::env::temp_dir().join(format!("nook-sec-ext-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let txt = dir.join("notes.txt");
+        std::fs::write(&txt, b"{}").expect("write txt");
+        assert!(allow_read_for_test(&txt).is_err());
+        assert!(read_allowed_settings_file(&txt).is_err());
+        assert!(allow_write_for_test(&dir.join("evil.bat")).is_err());
+        assert!(write_allowed_settings_file(&dir.join("evil.bat"), "{}").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dialog_allowed_paths_are_one_shot_and_direction_scoped() {
+        let dir = std::env::temp_dir().join(format!("nook-sec-flow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let export_file = dir.join("export.json");
+        allow_write_for_test(&export_file).expect("allow write");
+        // Write token does not grant read access.
+        assert!(read_allowed_settings_file(&export_file).is_err());
+
+        write_allowed_settings_file(&export_file, r#"{"theme":"ember"}"#).expect("write allowed");
+        // One-shot: second write without another dialog pick is rejected.
+        assert!(write_allowed_settings_file(&export_file, r#"{"theme":"other"}"#).is_err());
+
+        allow_read_for_test(&export_file).expect("allow read");
+        let content = read_allowed_settings_file(&export_file).expect("read allowed");
+        assert_eq!(content, r#"{"theme":"ember"}"#);
+        // One-shot: second read is rejected.
+        assert!(read_allowed_settings_file(&export_file).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn window_scoping_allows_only_expected_labels() {
+        assert!(is_allowed_window_label("settings", &["settings"]));
+        assert!(!is_allowed_window_label("main", &["settings"]));
+        assert!(!is_allowed_window_label("dock", &["settings"]));
+        assert!(!is_allowed_window_label("calendar", &["settings"]));
+        assert!(crate::state::is_notch_label("main"));
+        assert!(crate::state::is_notch_label("main-DISPLAY2"));
+        assert!(!crate::state::is_notch_label("dock"));
+        assert!(!crate::state::is_notch_label("overlay"));
     }
 }

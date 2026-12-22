@@ -1,11 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for all windows",
-  "windows": ["*"],
+  "description": "Core window and event permissions for Nook windows",
+  "windows": ["main", "main-*", "dock", "dock-*", "settings", "calendar", "overlay"],
   "permissions": [
     "core:default",
-    "opener:default",
     "core:window:default",
     "core:window:allow-show",
     "core:window:allow-hide",
@@ -16,9 +15,6 @@
     "core:window:allow-maximize",
     "core:window:allow-unmaximize",
     "core:window:allow-toggle-maximize",
-    "core:event:default",
-    "autostart:default",
-    "core:app:default",
-    "dialog:default"
+    "core:event:default"
   ]
 }
