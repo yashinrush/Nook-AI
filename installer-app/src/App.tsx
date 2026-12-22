@@ -5,6 +5,7 @@ import {
   type InitialState,
   type ProgressPayload,
   getInitialState,
+  resolveInstallDir,
   pickInstallDir,
   needsElevation,
   relaunchElevated,
@@ -224,11 +225,23 @@ export default function App() {
     }
   };
 
+  const normalizeInstallDir = async (dir: string): Promise<string> => {
+    const resolved = await resolveInstallDir(dir).catch(() => dir);
+    if (resolved && resolved !== dir) {
+      setInstallDir(resolved);
+    }
+    return resolved;
+  };
+
   const runInstall = async (dir: string, forAllUsers: boolean, withDesktopShortcut: boolean) => {
     const unlisten = await onInstallProgress((p) => setProgress(p));
     try {
       const exe = await startInstall(dir, forAllUsers, withDesktopShortcut);
       setExePath(exe);
+      const installedDir = exe.replace(/[\\/]nook\.exe$/i, "");
+      if (installedDir) {
+        setInstallDir(installedDir);
+      }
       setScreen("finish");
     } catch (err) {
       setErrorMsg(String(err));
@@ -239,11 +252,17 @@ export default function App() {
   };
 
   const handleInstallClick = async () => {
+    const resolvedDir = await normalizeInstallDir(installDir);
+    if (!resolvedDir.trim()) {
+      setErrorMsg("Please choose an install folder.");
+      setScreen("error");
+      return;
+    }
     if (allUsers) {
       const elevationNeeded = await needsElevation(true).catch(() => false);
       if (elevationNeeded) {
         try {
-          await relaunchElevated(installDir, allUsers, desktopShortcut);
+          await relaunchElevated(resolvedDir, allUsers, desktopShortcut);
         } catch (err) {
           setErrorMsg("Admin permission was not granted, so an all-users install can't continue.");
           setScreen("error");
@@ -253,7 +272,7 @@ export default function App() {
     }
     setScreen("installing");
     setProgress({ stage: "starting", percent: 0, message: "Starting..." });
-    runInstall(installDir, allUsers, desktopShortcut);
+    runInstall(resolvedDir, allUsers, desktopShortcut);
   };
 
   const handleFinish = async () => {
@@ -322,6 +341,7 @@ export default function App() {
                   className="path-input"
                   value={installDir}
                   onChange={(e) => { setInstallDir(e.target.value); setDirTouched(true); }}
+                  onBlur={() => { void normalizeInstallDir(installDir); }}
                 />
                 <button className="btn btn-icon" onClick={handleBrowse} title="Browse">
                   <FolderOpen size={16} strokeWidth={1.75} />
