@@ -189,7 +189,7 @@ You'll need [Rust](https://rustup.rs/) and [Bun](https://bun.sh/).
 
 ```bash
 git clone https://github.com/yashinrush/Nook-AI.git
-cd Nook
+cd Nook-AI
 bun install
 bun run tauri dev
 ```
@@ -198,7 +198,7 @@ To produce a release build, run `bun run tauri build`.
 
 ## Contributing
 
-Found a bug or have an idea? [Open an issue](https://github.com/yashinrush/Nook-AI/issues) or send a pull request. Say which Windows version and monitor setup you're on if it's a display bug, since that is often what decides it.
+Found a bug or have an idea? [Open an issue](https://github.com/yashinrush/Nook-AI/issues) or send a pull request; [CONTRIBUTING.md](CONTRIBUTING.md) walks through setup, checks and the pull request process. Say which Windows version and monitor setup you're on if it's a display bug, since that is often what decides it.
 
 Changing the notch or its panels? Read the [UI guidelines](docs/UI_GUIDELINES.md) and run `bun run test:ui` before opening a pull request. If the UI changed visibly, run `bun run screenshots` to refresh the images in this README.
 
