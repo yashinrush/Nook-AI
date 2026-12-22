@@ -1,0 +1,85 @@
+# Checks every pull request and every push to main.
+# Branch protection requires these jobs to pass before a PR can be merged,
+# so keep the job names stable (they are the required status-check names).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    name: Type check (app + website)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      - name: Install app dependencies
+        run: bun install
+      - name: Type-check the app
+        run: node_modules/.bin/tsc --noEmit
+      - name: Install website dependencies
+        working-directory: website
+        run: bun install
+      - name: Build the website
+        working-directory: website
+        run: bun run build
+
+  rust:
+    name: Rust tests
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install app dependencies
+        run: bun install
+      # The backend embeds the built frontend (frontendDist), so build it first.
+      - name: Build the frontend
+        run: bun run build
+      - name: Run Rust tests
+        working-directory: src-tauri
+        run: cargo test --bin nook
+
+  ui-smoke:
+    name: UI smoke test
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      # The smoke test uses Node's built-in WebSocket (Node 22+).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install app dependencies
+        run: bun install
+      - name: Run UI smoke test
+        run: node scripts/ui-smoke/run.mjs
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-smoke-screenshots
+          path: |
+            scripts/ui-smoke/out/*.png
+          if-no-files-found: ignore
