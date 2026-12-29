@@ -357,35 +357,7 @@ pub unsafe fn icon_from_parsing_name(name: &str) -> Option<String> {
 pub unsafe fn icon_to_base64(hicon: HICON) -> Option<String> {
     let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
     let bitmap = factory.CreateBitmapFromHICON(hicon).ok()?;
-    
-    let stream = CreateStreamOnHGlobal(HGLOBAL(std::ptr::null_mut()), true).ok()?;
-    let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()).ok()?;
-    encoder.Initialize(&stream, WICBitmapEncoderNoCache).ok()?;
-    
-    let mut frame = None;
-    encoder.CreateNewFrame(&mut frame, std::ptr::null_mut()).ok()?;
-    let frame = frame?;
-    frame.Initialize(None).ok()?;
-    
-    let (mut width, mut height) = (0u32, 0u32);
-    bitmap.GetSize(&mut width, &mut height).ok()?;
-    frame.SetSize(width, height).ok()?;
-    
-    let mut format = GUID_WICPixelFormat32bppPBGRA;
-    frame.SetPixelFormat(&mut format).ok()?;
-    
-    frame.WriteSource(&bitmap, std::ptr::null()).ok()?;
-    frame.Commit().ok()?;
-    encoder.Commit().ok()?;
-    
-    let hglobal = GetHGlobalFromStream(&stream).ok()?;
-    let ptr = windows::Win32::System::Memory::GlobalLock(hglobal);
-    let size = windows::Win32::System::Memory::GlobalSize(hglobal);
-    
-    let data = std::slice::from_raw_parts(ptr as *const u8, size);
-    let png_bytes = data.to_vec();
-
-    let _ = windows::Win32::System::Memory::GlobalUnlock(hglobal);
+    let png_bytes = wic_bitmap_to_png_bytes(&factory, &bitmap)?;
 
     let normalized = normalize_icon_padding(&png_bytes).unwrap_or(png_bytes);
     let base64_str = general_purpose::STANDARD.encode(&normalized);
@@ -921,36 +893,65 @@ pub unsafe fn hbitmap_to_base64(hbitmap: windows::Win32::Graphics::Gdi::HBITMAP)
     wic_bitmap_to_base64(&factory, &bitmap)
 }
 
-unsafe fn wic_bitmap_to_base64(factory: &IWICImagingFactory, bitmap: &windows::Win32::Graphics::Imaging::IWICBitmapSource) -> Option<String> {
+/// Encode a WIC bitmap source into exact-length PNG bytes using `IStream::Stat`.
+unsafe fn wic_bitmap_to_png_bytes(
+    factory: &IWICImagingFactory,
+    bitmap: &windows::Win32::Graphics::Imaging::IWICBitmapSource,
+) -> Option<Vec<u8>> {
+    use windows::Win32::System::Com::{STATFLAG_NONAME, STATSTG};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+
     let stream = CreateStreamOnHGlobal(HGLOBAL(std::ptr::null_mut()), true).ok()?;
     let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()).ok()?;
     encoder.Initialize(&stream, WICBitmapEncoderNoCache).ok()?;
-    
+
     let mut frame = None;
     encoder.CreateNewFrame(&mut frame, std::ptr::null_mut()).ok()?;
     let frame = frame?;
     frame.Initialize(None).ok()?;
-    
+
     let (mut width, mut height) = (0u32, 0u32);
     bitmap.GetSize(&mut width, &mut height).ok()?;
     frame.SetSize(width, height).ok()?;
-    
+
     let mut format = GUID_WICPixelFormat32bppPBGRA;
     frame.SetPixelFormat(&mut format).ok()?;
-    
+
     frame.WriteSource(bitmap, std::ptr::null()).ok()?;
     frame.Commit().ok()?;
     encoder.Commit().ok()?;
-    
+
+    // Use the stream's byte length instead of GlobalSize(), which includes HGLOBAL heap slack.
+    let mut stat = STATSTG::default();
+    stream.Stat(&mut stat, STATFLAG_NONAME).ok()?;
+    let size = usize::try_from(stat.cbSize).ok()?;
+    if size == 0 {
+        return None;
+    }
+
     let hglobal = GetHGlobalFromStream(&stream).ok()?;
-    let ptr = windows::Win32::System::Memory::GlobalLock(hglobal);
-    let size = windows::Win32::System::Memory::GlobalSize(hglobal);
-    
+    let alloc_size = GlobalSize(hglobal);
+    if size > alloc_size {
+        return None;
+    }
+
+    let ptr = GlobalLock(hglobal);
+    if ptr.is_null() {
+        return None;
+    }
+
     let data = std::slice::from_raw_parts(ptr as *const u8, size);
-    let base64_str = general_purpose::STANDARD.encode(data);
-    
-    let _ = windows::Win32::System::Memory::GlobalUnlock(hglobal);
-    
+    let png_bytes = data.to_vec();
+    let _ = GlobalUnlock(hglobal);
+    Some(png_bytes)
+}
+
+unsafe fn wic_bitmap_to_base64(
+    factory: &IWICImagingFactory,
+    bitmap: &windows::Win32::Graphics::Imaging::IWICBitmapSource,
+) -> Option<String> {
+    let png_bytes = wic_bitmap_to_png_bytes(factory, bitmap)?;
+    let base64_str = general_purpose::STANDARD.encode(&png_bytes);
     Some(format!("data:image/png;base64,{}", base64_str))
 }
 
@@ -1097,6 +1098,52 @@ mod tests {
         assert_eq!(resolve_executable_path("C:\\Windows\\notepad.exe"), None);
         assert_eq!(resolve_executable_path("nook-definitely-not-installed"), None);
         assert_eq!(resolve_executable_path(""), None);
+    }
+
+    #[test]
+    fn wic_bitmap_to_base64_has_no_trailing_bytes() {
+        use super::{wic_bitmap_to_base64, CLSID_WICImagingFactory, CoCreateInstance, CLSCTX_INPROC_SERVER, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory};
+        use base64::{Engine as _, engine::general_purpose};
+        use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+
+        const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        const PNG_IEND: [u8; 12] = [0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
+
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let should_uninit = hr.is_ok();
+            assert!(hr.is_ok() || hr == RPC_E_CHANGED_MODE, "CoInitializeEx failed: {hr:?}");
+
+            let factory: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+                    .expect("create WIC factory");
+            let pixels = [0xFFu8; 2 * 2 * 4];
+            let bitmap = factory
+                .CreateBitmapFromMemory(2, 2, &GUID_WICPixelFormat32bppPBGRA, 2 * 4, &pixels)
+                .expect("create WIC bitmap");
+
+            let data_url = wic_bitmap_to_base64(&factory, &bitmap).expect("encode PNG base64");
+            let encoded = data_url
+                .strip_prefix("data:image/png;base64,")
+                .expect("missing data URL prefix");
+            let png_bytes = general_purpose::STANDARD
+                .decode(encoded)
+                .expect("valid base64");
+
+            assert!(png_bytes.starts_with(&PNG_SIG), "missing PNG signature");
+            assert!(
+                png_bytes.ends_with(&PNG_IEND),
+                "expected PNG to end exactly at IEND chunk, got trailing bytes: {:?}",
+                &png_bytes[png_bytes.len().saturating_sub(24)..]
+            );
+
+            drop(bitmap);
+            drop(factory);
+            if should_uninit {
+                CoUninitialize();
+            }
+        }
     }
 }
 
