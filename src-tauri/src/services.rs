@@ -480,11 +480,132 @@ unsafe extern "system" fn taskbar_event_proc(
 }
 
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SampleFormat {
+    Float32,
+    Pcm16,
+    Pcm24,
+    Pcm32,
+}
+
+impl SampleFormat {
+    fn bytes_per_sample(self) -> usize {
+        match self {
+            Self::Float32 | Self::Pcm32 => 4,
+            Self::Pcm24 => 3,
+            Self::Pcm16 => 2,
+        }
+    }
+}
+
+fn decode_sample(bytes: &[u8], format: SampleFormat) -> f32 {
+    match format {
+        SampleFormat::Float32 => {
+            let val = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            if val.is_finite() { val } else { 0.0 }
+        }
+        SampleFormat::Pcm16 => f32::from(i16::from_le_bytes([bytes[0], bytes[1]])) / 32768.0,
+        SampleFormat::Pcm24 => {
+            let raw = i32::from_le_bytes([0, bytes[0], bytes[1], bytes[2]]) >> 8;
+            (raw as f32) / 8388608.0
+        }
+        SampleFormat::Pcm32 => {
+            (i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f32) / 2147483648.0
+        }
+    }
+}
+
+fn decode_mono_frame(frame_bytes: &[u8], channels: usize, format: SampleFormat) -> f32 {
+    let bps = format.bytes_per_sample();
+    if channels == 0 || frame_bytes.len() < channels * bps {
+        return 0.0;
+    }
+    let mut sum = 0.0f32;
+    for ch in 0..channels {
+        let start = ch * bps;
+        sum += decode_sample(&frame_bytes[start..start + bps], format);
+    }
+    sum / channels as f32
+}
+
+unsafe fn detect_sample_format(
+    format_ptr: *const windows::Win32::Media::Audio::WAVEFORMATEX,
+) -> Result<(usize, usize, SampleFormat), String> {
+    use windows::Win32::Media::Audio::{WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVE_FORMAT_PCM};
+    use windows::Win32::Media::KernelStreaming::{
+        KSDATAFORMAT_SUBTYPE_PCM, WAVE_FORMAT_EXTENSIBLE,
+    };
+
+    const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
+    const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: windows_core::GUID =
+        windows_core::GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+
+    if format_ptr.is_null() {
+        return Err("GetMixFormat returned null".into());
+    }
+
+    let wf = std::ptr::read_unaligned(format_ptr);
+    let channels = wf.nChannels as usize;
+    let bits = wf.wBitsPerSample;
+    let tag = wf.wFormatTag;
+    let block_align = wf.nBlockAlign;
+    let cb_size = wf.cbSize as usize;
+
+    let sample_format = if tag == WAVE_FORMAT_IEEE_FLOAT {
+        (bits == 32).then_some(SampleFormat::Float32)
+    } else if tag == WAVE_FORMAT_PCM as u16 {
+        match bits {
+            16 => Some(SampleFormat::Pcm16),
+            24 => Some(SampleFormat::Pcm24),
+            32 => Some(SampleFormat::Pcm32),
+            _ => None,
+        }
+    } else if tag == WAVE_FORMAT_EXTENSIBLE as u16
+        && cb_size
+            >= std::mem::size_of::<WAVEFORMATEXTENSIBLE>() - std::mem::size_of::<WAVEFORMATEX>()
+    {
+        let ext = std::ptr::read_unaligned(format_ptr as *const WAVEFORMATEXTENSIBLE);
+        let subformat = ext.SubFormat;
+        if subformat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT {
+            (bits == 32).then_some(SampleFormat::Float32)
+        } else if subformat == KSDATAFORMAT_SUBTYPE_PCM {
+            match bits {
+                16 => Some(SampleFormat::Pcm16),
+                24 => Some(SampleFormat::Pcm24),
+                32 => Some(SampleFormat::Pcm32),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let sample_format = sample_format.ok_or_else(|| {
+        format!(
+            "Unsupported audio format: tag=0x{:04x}, channels={}, bits={}",
+            tag, channels, bits
+        )
+    })?;
+
+    let min_stride = channels * sample_format.bytes_per_sample();
+    let stride = (block_align as usize).max(min_stride);
+    if channels == 0 || stride < min_stride {
+        return Err(format!(
+            "Invalid audio layout: channels={}, bits={}, block_align={}",
+            channels, bits, block_align
+        ));
+    }
+
+    Ok((channels, stride, sample_format))
+}
+
 pub fn setup_audio_visualization(app_handle: AppHandle) {
     std::thread::spawn(move || {
         use windows::Win32::Media::Audio::{
-            IMMDeviceEnumerator, IMMDevice, IAudioClient, IAudioCaptureClient,
-            eRender, eConsole, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+            AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+            IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, eConsole, eRender,
         };
         use windows::Win32::System::Com::{
             CoInitializeEx, CoTaskMemFree,
@@ -517,16 +638,14 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
 
                     let format_ptr = audio_client.GetMixFormat()
                         .map_err(|e| format!("GetMixFormat failed: {:?}", e))?;
-                    
-                    let channels = (*format_ptr).nChannels as usize;
-                    let bits_per_sample = (*format_ptr).wBitsPerSample;
-                    let bytes_per_sample = (bits_per_sample / 8) as usize;
 
-                    
-                    if bytes_per_sample == 0 || channels == 0 || bytes_per_sample > 4 {
-                        CoTaskMemFree(Some(format_ptr as *const _));
-                        return Err(format!("Invalid audio format: channels={}, bits={}", channels, bits_per_sample));
-                    }
+                    let (channels, stride, sample_format) = match detect_sample_format(format_ptr) {
+                        Ok(parsed) => parsed,
+                        Err(err) => {
+                            CoTaskMemFree(Some(format_ptr as *const _));
+                            return Err(err);
+                        }
+                    };
                     
                     let buffer_duration = 10_000_000i64;
                     audio_client.Initialize(
@@ -612,25 +731,27 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                 break;
                             }
 
-                            if !data_ptr.is_null() && num_frames > 0 && bytes_per_sample > 0 && channels > 0 {
-                                let stride = channels * bytes_per_sample;
-                                for frame in 0..num_frames as usize {
-                                    let frame_offset = frame * stride;
-                                    let mut sample_val: i64 = 0;
-                                    for ch in 0..channels {
-                                        let sample_offset = frame_offset + ch * bytes_per_sample;
-                                        let sample: i64 = match bytes_per_sample {
-                                            2 => *(data_ptr.add(sample_offset) as *const i16) as i64,
-                                            4 => *(data_ptr.add(sample_offset) as *const i32) as i64,
-                                            _ => 0,
-                                        };
-                                        sample_val = sample_val.wrapping_add(sample);
-                                    }
-                                    sample_val /= channels as i64;
-                                    let normalized = match bytes_per_sample {
-                                        2 => (sample_val as f32) / 32768.0,
-                                        4 => (sample_val as f32) / 2147483648.0,
-                                        _ => 0.0,
+                            // Always call ReleaseBuffer after a successful GetBuffer (even when
+                            // data_ptr is null or num_frames == 0) so the next GetBuffer won't fail.
+                            let is_silent = (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0;
+                            if num_frames > 0 && (is_silent || !data_ptr.is_null()) {
+                                let frames = num_frames as usize;
+                                let frame_slice = if is_silent {
+                                    None
+                                } else {
+                                    Some(std::slice::from_raw_parts(data_ptr, frames * stride))
+                                };
+                                for frame in 0..frames {
+                                    let normalized = match frame_slice {
+                                        Some(bytes) => {
+                                            let offset = frame * stride;
+                                            decode_mono_frame(
+                                                &bytes[offset..offset + stride],
+                                                channels,
+                                                sample_format,
+                                            )
+                                        }
+                                        None => 0.0,
                                     };
                                     if buffer_pos < FFT_SIZE {
                                         let window = 0.5 * (1.0 - (2.0 * std::f32::consts::PI * buffer_pos as f32 / FFT_SIZE as f32).cos());
@@ -675,7 +796,10 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                         buffer_pos = 0;
                                     }
                                 }
-                                let _ = capture_client.ReleaseBuffer(num_frames);
+                            }
+                            if capture_client.ReleaseBuffer(num_frames).is_err() {
+                                device_invalidated = true;
+                                break;
                             }
                         }
                         
@@ -3336,5 +3460,108 @@ mod tests {
         assert!(!is_helper_name("Brave"));
         assert!(!is_launchable_entry("Docs", "https://example.com"));
         assert!(is_launchable_entry("Brave", r"C:\Program Files\Brave\brave.exe"));
+    }
+
+    #[test]
+    fn detects_float_and_pcm_wave_formats() {
+        use super::{detect_sample_format, SampleFormat};
+        use windows::Win32::Media::Audio::{WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVE_FORMAT_PCM};
+        use windows::Win32::Media::KernelStreaming::{
+            KSDATAFORMAT_SUBTYPE_PCM, WAVE_FORMAT_EXTENSIBLE,
+        };
+
+        const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
+        const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: windows_core::GUID =
+            windows_core::GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+
+        let float_wf = WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_IEEE_FLOAT,
+            nChannels: 2,
+            nSamplesPerSec: 48_000,
+            nAvgBytesPerSec: 384_000,
+            nBlockAlign: 8,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        assert_eq!(
+            unsafe { detect_sample_format(&float_wf) },
+            Ok((2, 8, SampleFormat::Float32))
+        );
+
+        let pcm16_wf = WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_PCM as u16,
+            nChannels: 2,
+            nSamplesPerSec: 44_100,
+            nAvgBytesPerSec: 176_400,
+            nBlockAlign: 4,
+            wBitsPerSample: 16,
+            cbSize: 0,
+        };
+        assert_eq!(
+            unsafe { detect_sample_format(&pcm16_wf) },
+            Ok((2, 4, SampleFormat::Pcm16))
+        );
+
+        let mut ext_float = WAVEFORMATEXTENSIBLE::default();
+        ext_float.Format = WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_EXTENSIBLE as u16,
+            nChannels: 2,
+            nSamplesPerSec: 48_000,
+            nAvgBytesPerSec: 384_000,
+            nBlockAlign: 8,
+            wBitsPerSample: 32,
+            cbSize: 22,
+        };
+        ext_float.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+        assert_eq!(
+            unsafe { detect_sample_format(&ext_float.Format) },
+            Ok((2, 8, SampleFormat::Float32))
+        );
+
+        let mut ext_pcm24 = ext_float;
+        ext_pcm24.Format.wBitsPerSample = 24;
+        ext_pcm24.Format.nBlockAlign = 6;
+        ext_pcm24.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+        assert_eq!(
+            unsafe { detect_sample_format(&ext_pcm24.Format) },
+            Ok((2, 6, SampleFormat::Pcm24))
+        );
+
+        // Missing cbSize on extensible must be rejected rather than reading OOB.
+        let mut bad_ext = ext_float;
+        bad_ext.Format.cbSize = 0;
+        assert!(unsafe { detect_sample_format(&bad_ext.Format) }.is_err());
+    }
+
+    #[test]
+    fn decodes_float_and_pcm_mono_frames() {
+        use super::{decode_mono_frame, SampleFormat};
+
+        let mut float_frame = Vec::new();
+        float_frame.extend_from_slice(&0.8f32.to_le_bytes());
+        float_frame.extend_from_slice(&0.4f32.to_le_bytes());
+        let avg_float = decode_mono_frame(&float_frame, 2, SampleFormat::Float32);
+        assert!((avg_float - 0.6).abs() < 1e-6, "got {avg_float}");
+
+        let mut nan_frame = Vec::new();
+        nan_frame.extend_from_slice(&f32::NAN.to_le_bytes());
+        nan_frame.extend_from_slice(&0.5f32.to_le_bytes());
+        let avg_nan = decode_mono_frame(&nan_frame, 2, SampleFormat::Float32);
+        assert!((avg_nan - 0.25).abs() < 1e-6, "got {avg_nan}");
+
+        let mut pcm16_frame = Vec::new();
+        pcm16_frame.extend_from_slice(&16384i16.to_le_bytes());
+        pcm16_frame.extend_from_slice(&16384i16.to_le_bytes());
+        let avg_pcm16 = decode_mono_frame(&pcm16_frame, 2, SampleFormat::Pcm16);
+        assert!((avg_pcm16 - 0.5).abs() < 1e-5, "got {avg_pcm16}");
+
+        // 24-bit -4194304 (0xC00000) == -0.5
+        let pcm24_frame = [0x00, 0x00, 0xC0];
+        let val_pcm24 = decode_mono_frame(&pcm24_frame, 1, SampleFormat::Pcm24);
+        assert!((val_pcm24 + 0.5).abs() < 1e-6, "got {val_pcm24}");
+
+        let pcm32_frame = (1073741824i32).to_le_bytes();
+        let val_pcm32 = decode_mono_frame(&pcm32_frame, 1, SampleFormat::Pcm32);
+        assert!((val_pcm32 - 0.5).abs() < 1e-6, "got {val_pcm32}");
     }
 }
