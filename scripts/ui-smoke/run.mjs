@@ -177,12 +177,23 @@ async function run(cdp) {
 	await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 560, deviceScaleFactor: 1, mobile: false });
 	await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: fs.readFileSync(path.join(HERE, "tauri-mock.js"), "utf8") });
 	await cdp.send("Page.navigate", { url: `http://localhost:${VITE_PORT}/index.html` });
-	await sleep(6000);
+	// Wait for the notch to mount instead of a fixed delay: the first Vite run
+	// after an install (and CI's cold machines) can take much longer.
+	for (let i = 0; i < 150 && !(await cdp.eval(`!!document.querySelector('.nook[data-mode]')`)); i++) await sleep(200);
+	await sleep(1500);
 
 	let s = await state();
 	check("notch renders", s.w > 0, `${s.mode} ${s.w}x${s.h}`);
+	// The notch slides up into place on startup; on slow machines (CI) that can
+	// take a while. Wait until it rests at the top edge, hover it there, and let
+	// it finish expanding before sending any wheel events.
+	for (let i = 0; i < 50 && s.top > 2; i++) {
+		await mouse("mouseMoved", s.x, s.top + 15);
+		await sleep(200);
+		s = await state();
+	}
 	await mouse("mouseMoved", s.x, s.top + 15);
-	await sleep(800);
+	s = await settled();
 
 	// 1. Carousel order: one mouse-wheel notch = one view, in CAROUSEL_ORDER.
 	const order = expectedOrder();
@@ -191,7 +202,7 @@ async function run(cdp) {
 	const seen = [];
 	const leaks = [];
 	for (let i = 0; i < expected.length; i++) {
-		s = await state();
+		s = await settled();
 		await wheel(s.x, s.top + 18, 120);
 		await sleep(500);
 		s = await settled();
