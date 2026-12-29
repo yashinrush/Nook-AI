@@ -28,6 +28,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::get_initial_state,
+            commands::resolve_install_dir,
             commands::pick_install_dir,
             commands::needs_elevation,
             commands::relaunch_elevated,

@@ -24,6 +24,11 @@ export interface ProgressPayload {
 export const getInitialState = (): Promise<InitialState> =>
   isTauri() ? invoke<InitialState>("get_initial_state") : Promise.resolve(mockInitialState);
 
+export const resolveInstallDir = (installDir: string): Promise<string> =>
+  isTauri()
+    ? invoke<string>("resolve_install_dir", { installDir })
+    : Promise.resolve(installDir);
+
 export const pickInstallDir = (current: string): Promise<string | null> =>
   isTauri()
     ? invoke<string | null>("pick_install_dir", { current })

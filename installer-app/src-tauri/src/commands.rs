@@ -36,6 +36,60 @@ pub fn get_initial_state() -> InitialState {
     }
 }
 
+fn is_nook_dir_name(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("nook"))
+}
+
+fn is_dir_empty_or_nook_only(path: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return !path.exists();
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let name = entry.file_name();
+        let name_lower = name.to_string_lossy().to_ascii_lowercase();
+        if !matches!(name_lower.as_str(), "nook.exe" | "uninstall.exe" | ".install-scope") {
+            return false;
+        }
+    }
+    true
+}
+
+/// Always install into a `Nook` subfolder unless the chosen folder is empty
+/// (or contains only an existing Nook install) or is already named `Nook`.
+pub fn resolve_install_dir_path(chosen: &std::path::Path) -> std::path::PathBuf {
+    let raw = chosen.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return std::path::PathBuf::new();
+    }
+    let normalized: std::path::PathBuf = if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
+        std::path::PathBuf::from(format!(r"{trimmed}\"))
+    } else {
+        std::path::Path::new(trimmed).components().collect()
+    };
+
+    if normalized.file_name().is_none() {
+        return normalized.join("Nook");
+    }
+    if is_nook_dir_name(&normalized) || is_dir_empty_or_nook_only(&normalized) {
+        normalized
+    } else {
+        normalized.join("Nook")
+    }
+}
+
+#[tauri::command]
+pub fn resolve_install_dir(install_dir: String) -> String {
+    resolve_install_dir_path(std::path::Path::new(&install_dir))
+        .to_string_lossy()
+        .to_string()
+}
+
 #[tauri::command]
 pub async fn pick_install_dir(app: tauri::AppHandle, current: String) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
@@ -46,7 +100,11 @@ pub async fn pick_install_dir(app: tauri::AppHandle, current: String) -> Option<
         .pick_folder(move |folder| {
             let _ = tx.send(folder);
         });
-    rx.recv().ok().flatten().map(|p| p.to_string())
+    rx.recv().ok().flatten().map(|p| {
+        resolve_install_dir_path(std::path::Path::new(&p.to_string()))
+            .to_string_lossy()
+            .to_string()
+    })
 }
 
 #[tauri::command]
@@ -61,7 +119,14 @@ pub fn relaunch_elevated(
     all_users: bool,
     desktop_shortcut: bool,
 ) -> Result<(), String> {
-    let mut args = vec![format!("--install-dir=\"{}\"", install_dir), "--auto-install".to_string()];
+    let resolved = resolve_install_dir_path(std::path::Path::new(&install_dir));
+    if resolved.as_os_str().is_empty() {
+        return Err("Please choose an install folder.".to_string());
+    }
+    let mut args = vec![
+        format!("--install-dir=\"{}\"", resolved.to_string_lossy()),
+        "--auto-install".to_string(),
+    ];
     if all_users {
         args.push("--all-users".to_string());
     }
@@ -107,7 +172,10 @@ pub async fn start_install(
         return Err("This installer was built without a bundled app payload.".to_string());
     }
 
-    let install_path = std::path::PathBuf::from(&install_dir);
+    let install_path = resolve_install_dir_path(std::path::Path::new(&install_dir));
+    if install_path.as_os_str().is_empty() {
+        return Err("Please choose an install folder.".to_string());
+    }
 
     let app_extract = app.clone();
     let install_path_extract = install_path.clone();
@@ -232,7 +300,11 @@ fn install_is_all_users(install_dir: &std::path::Path) -> bool {
 #[tauri::command]
 pub async fn start_uninstall(app: tauri::AppHandle) -> Result<(), String> {
     let self_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    if !crate::state::is_uninstaller_exe(Some(&self_exe)) {
+        return Err("Refusing to uninstall: must be launched from uninstall.exe.".to_string());
+    }
     let install_dir = self_exe.parent().ok_or("no parent dir")?.to_path_buf();
+    crate::uninstall::verify_uninstall_dir(&install_dir)?;
 
     let all_users_install = install_is_all_users(&install_dir);
     if all_users_install && !crate::elevate::is_elevated() {
@@ -289,4 +361,42 @@ pub fn window_close(window: tauri::WebviewWindow) {
 pub fn ui_ready(window: tauri::WebviewWindow) {
     let _ = window.show();
     let _ = window.set_focus();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_install_dir_path;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn appends_nook_to_drive_root_and_non_empty_dirs() {
+        assert_eq!(resolve_install_dir_path(Path::new(r"D:\")), PathBuf::from(r"D:\Nook"));
+        assert_eq!(resolve_install_dir_path(Path::new("D:")), PathBuf::from(r"D:\Nook"));
+
+        let base = std::env::temp_dir().join(format!("nook-install-nonempty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create temp dir");
+        std::fs::write(base.join("existing.txt"), b"data").expect("write file");
+
+        assert_eq!(resolve_install_dir_path(&base), base.join("Nook"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn keeps_nook_named_and_empty_dirs() {
+        let base = std::env::temp_dir().join(format!("nook-install-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create empty dir");
+
+        assert_eq!(resolve_install_dir_path(&base), base);
+
+        let nook_named = base.join("Nook");
+        assert_eq!(resolve_install_dir_path(&nook_named), nook_named);
+
+        let nook_trailing = format!(r"{}\", nook_named.to_string_lossy());
+        assert_eq!(resolve_install_dir_path(Path::new(&nook_trailing)), nook_named);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
